@@ -1,0 +1,20 @@
+{
+  "name": "liquid-sort-pwa",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5200 --host",
+    "start": "vite --port 5200 --host",
+    "stop": "powershell -ExecutionPolicy Bypass -File ./stop.ps1",
+    "build": "vite build",
+    "preview": "vite preview --port 5200"
+  },
+  "dependencies": {
+    "canvas-confetti": "^1.9.4",
+    "three": "^0.174.0"
+  },
+  "devDependencies": {
+    "vite": "^6.2.0"
+  }
+}

@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0d1117">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="description" content="Photorealistic 3D Liquid Sorting Puzzle Game with 1,000+ levels and mystery fluid layers.">
+  <title>AquaSort 3D - Photorealistic Bottle Puzzle</title>
+  <link rel="icon" type="image/png" href="./favicon.png">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./src/style.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div id="app">
+    <!-- 3D Canvas Container -->
+    <div id="canvas-container"></div>
+
+    <!-- Top HUD Header -->
+    <header id="hud-header" class="glass-panel">
+      <div class="hud-group-left">
+        <button id="btn-levels" class="hud-btn" title="Level Map" aria-label="Level Map">🗺️</button>
+        <button id="btn-shop" class="hud-btn" title="Skins & Themes" aria-label="Skins and Themes">🧪</button>
+        <button id="btn-daily" class="hud-btn" title="Daily Challenge" aria-label="Daily Challenge">📅</button>
+      </div>
+
+      <div class="level-badge">
+        <span id="level-title" class="level-title">Level 1</span>
+        <span id="level-sub" class="level-sub">Moves: 0 / Par: 8</span>
+      </div>
+
+      <div class="hud-group-right">
+        <div class="stats-pill">
+          <span class="star-icon">⭐</span>
+          <span id="stars-count">0</span>
+        </div>
+        <button id="btn-colorblind" class="hud-btn" title="Colorblind Symbols (C)" aria-label="Toggle Colorblind Symbols">◈</button>
+        <button id="btn-bg" class="hud-btn" title="Change Background (B)" aria-label="Change Background">🖼️</button>
+        <button id="btn-sound" class="hud-btn" title="Toggle Audio (M)" aria-label="Toggle Audio">🔊</button>
+      </div>
+    </header>
+
+    <!-- Floating Combo Badge -->
+    <div id="combo-badge" class="combo-badge" aria-live="polite"></div>
+
+    <!-- Bottom Action Toolbar -->
+    <footer id="hud-footer" class="glass-panel">
+      <button id="btn-undo" class="action-btn" title="Undo Move">
+        <span class="btn-icon">↩️</span>
+        <span class="btn-label">Undo</span>
+      </button>
+
+      <button id="btn-extra-bottle" class="action-btn" title="Add Extra Bottle (+1)">
+        <span class="btn-icon">🍾</span>
+        <span class="btn-label">+1 Bottle</span>
+        <span id="extra-bottle-tag" class="btn-tag">2 Left</span>
+      </button>
+
+      <button id="btn-hint" class="action-btn" title="Smart Hint">
+        <span class="btn-icon">💡</span>
+        <span class="btn-label">Hint</span>
+      </button>
+
+      <button id="btn-give-up" class="action-btn" title="Give Up or Restart">
+        <span class="btn-icon">🏳️</span>
+        <span class="btn-label">Give Up</span>
+      </button>
+    </footer>
+
+    <!-- Victory Modal -->
+    <div id="modal-victory" class="modal-overlay">
+      <div class="modal-card victory-card">
+        <h2 class="modal-title" style="color: #38bdf8;">Level Completed! 🎉</h2>
+        <div class="victory-stars" id="victory-stars-container">
+          <span class="star-filled">⭐</span>
+          <span class="star-filled">⭐</span>
+          <span class="star-filled">⭐</span>
+        </div>
+        <p id="victory-stats-text" style="color: var(--text-muted); margin-bottom: 14px; font-weight: 600;">
+          Completed in 8 moves (Par: 8)
+        </p>
+        <div id="victory-next-preview" class="next-preview"></div>
+        <button id="btn-next-level" class="btn-primary">Next Level ➔</button>
+        <button id="btn-replay-level" class="btn-secondary">Replay</button>
+      </div>
+    </div>
+
+    <!-- Level Select Modal (1 to 1000) -->
+    <div id="modal-levels" class="modal-overlay">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 class="modal-title">Level Select (1 - 1,000)</h2>
+          <button class="modal-close-btn" data-close="modal-levels">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div id="level-grid-container" class="level-grid"></div>
+        </div>
+        <div class="level-pagination">
+          <button id="btn-page-prev" class="btn-secondary" style="width: auto; padding: 6px 14px; margin: 0;">◀ Prev</button>
+          <span id="pagination-label" style="font-weight: 700; font-size: 0.9rem;">Levels 1 - 25</span>
+          <button id="btn-page-next" class="btn-secondary" style="width: auto; padding: 6px 14px; margin: 0;">Next ▶</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Customization & Unlockables Modal -->
+    <div id="modal-shop" class="modal-overlay">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 class="modal-title">Bottle Skins & Themes</h2>
+          <button class="modal-close-btn" data-close="modal-shop">&times;</button>
+        </div>
+        <div class="modal-body">
+          <h3 style="font-size: 0.95rem; color: var(--accent-cyan); margin: 6px 0;">Bottle Shapes</h3>
+          <div class="unlock-grid" id="skins-grid"></div>
+
+          <h3 style="font-size: 0.95rem; color: var(--accent-gold); margin: 18px 0 6px 0;">Liquid Color Palettes</h3>
+          <div class="unlock-grid" id="themes-grid"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Daily & Special Challenge Modes Modal -->
+    <div id="modal-daily" class="modal-overlay">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 class="modal-title">Daily & Challenge Modes</h2>
+          <button class="modal-close-btn" data-close="modal-daily">&times;</button>
+        </div>
+        <div class="modal-body" style="text-align: center; padding: 6px 0;">
+          <div id="daily-date-label" style="font-size: 1.15rem; font-weight: 800; color: var(--accent-gold); margin-bottom: 6px;">
+            Today's Special Puzzle
+          </div>
+          <p style="color: var(--text-muted); font-size: 0.84rem; margin-bottom: 12px;">
+            Solve the daily puzzle for +3 bonus stars, or try special twist modes!
+          </p>
+          <div style="background: rgba(255,255,255,0.06); padding: 12px; border-radius: 14px; margin-bottom: 14px;">
+            <div style="font-size: 0.8rem; color: var(--text-muted);">Current Daily Streak</div>
+            <div id="daily-streak-display" style="font-size: 1.7rem; font-weight: 800; color: #f59e0b;">🔥 0 Days</div>
+          </div>
+          <button id="btn-start-daily" class="btn-primary">📅 Play Today's Challenge</button>
+
+          <div class="challenge-grid">
+            <button id="btn-mode-blitz" class="challenge-card">
+              <span class="challenge-title">⚡ Timed Blitz (90s)</span>
+              <span id="blitz-best-label" class="challenge-desc">Best: 0 Solved</span>
+            </button>
+            <button id="btn-mode-locked" class="challenge-card">
+              <span class="challenge-title">🔒 Locked Bottle</span>
+              <span class="challenge-desc">Complete 1 color to unlock</span>
+            </button>
+            <button id="btn-mode-tall" class="challenge-card challenge-wide">
+              <span class="challenge-title">🧪 Tall 5-Layer Carafes</span>
+              <span class="challenge-desc">Extra-deep 5-segment bottles with gold rims</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Give Up / Help Modal -->
+    <div id="modal-giveup" class="modal-overlay">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 class="modal-title">Need Assistance? 🏳️</h2>
+          <button class="modal-close-btn" data-close="modal-giveup">&times;</button>
+        </div>
+        <div class="modal-body">
+          <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 18px;">
+            Every level is 100% mathematically solvable, but sometimes a fresh perspective helps!
+          </p>
+          <button id="btn-giveup-restart" class="btn-secondary" style="margin-top: 6px;">🔄 Restart Level (Fresh Slate)</button>
+          <button id="btn-giveup-autosolve" class="btn-secondary" style="margin-top: 6px;">✨ Watch Auto-Solve Solution</button>
+          <button id="btn-giveup-skip" class="btn-secondary" style="margin-top: 6px; color: #fca5a5;">⏩ Skip to Next Level</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

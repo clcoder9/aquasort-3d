@@ -1,0 +1,930 @@
+// Three.js Core Scene, Matched PMREM Glass Reflections, Sparkles, Cork Bounce & Drag-to-Pour
+
+import * as THREE from 'three';
+import { BottleMesh } from './BottleMesh.js';
+import { LiquidMesh } from './LiquidMesh.js';
+import { PourAnimator } from './PourAnimator.js';
+import { BackgroundManager, ENV_THEMES } from './BackgroundManager.js';
+
+function createContactShadowTexture() {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  const grad = ctx.createRadialGradient(size / 2, size / 2, size * 0.08, size / 2, size / 2, size * 0.5);
+  grad.addColorStop(0, 'rgba(6, 10, 20, 0.92)');
+  grad.addColorStop(0.45, 'rgba(8, 13, 24, 0.56)');
+  grad.addColorStop(0.75, 'rgba(8, 13, 24, 0.16)');
+  grad.addColorStop(1, 'rgba(8, 13, 24, 0.0)');
+
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function isBottleDataComplete(segments, capacity = 4) {
+  if (!segments || segments.length !== capacity) return false;
+  const firstColor = segments[0].colorId;
+  for (let i = 0; i < segments.length; i++) {
+    if (segments[i].isMystery && !segments[i].isRevealed) return false;
+    if (segments[i].colorId !== firstColor) return false;
+  }
+  return true;
+}
+
+const SPARKLE_GEO = new THREE.OctahedronGeometry(0.065, 0);
+
+export class SceneManager {
+  constructor(canvasContainer) {
+    this.container = canvasContainer;
+    this.scene = new THREE.Scene();
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 100);
+    this.renderer = null;
+
+    this.bottles = [];
+    this.contactShadows = [];
+    this.sparkles = [];
+    this.corkBounces = [];
+    this.shimmerFlashes = [];
+    this.lights = {};
+    this.tableMesh = null;
+    this.shelfGroup = null;
+    this.shelfMaterials = null;
+    this.currentEnvTheme = ENV_THEMES[0];
+    this.currentRows = 1;
+    this.maxRowY = 0;
+    this.shelfHalfWidth = 6.5;
+    this.envCache = new Map();
+    this.pmrem = null;
+    this.contactShadowTexture = createContactShadowTexture();
+    this.pourAnimator = null;
+    this.backgroundManager = new BackgroundManager();
+
+    this.selectedBottleIndex = null;
+    this.draggingBottle = null;
+    this.hoveredTargetIndex = null;
+    this.dragPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+    this.dragIntersect = new THREE.Vector3();
+    this.dragPrevX = 0;
+    this.bottleCapacity = 4;
+    this.hintTimer = null;
+    this.hintIndices = new Set();
+
+    this.raycaster = new THREE.Raycaster();
+    this.mouse = new THREE.Vector2();
+
+    this.initRenderer();
+    this.initLights();
+    this.initTable();
+
+    this.pourAnimator = new PourAnimator(this.scene);
+    this.backgroundManager.updateCoverAspect(this.scene, w, h);
+    const initialTheme = this.backgroundManager.applyTheme(0, this.scene, this.lights);
+    this.applyStudioEnvironment(initialTheme);
+
+    window.addEventListener('resize', () => this.onWindowResize());
+    this.startAnimationLoop();
+  }
+
+  initRenderer() {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    this.renderer.setSize(this.container.clientWidth, this.container.clientHeight);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.localClippingEnabled = true;
+
+    this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.pmrem.compileEquirectangularShader();
+
+    this.container.appendChild(this.renderer.domElement);
+  }
+
+  /**
+   * Builds & caches a studio softbox PMREM environment harmonized with the active background theme
+   */
+  applyStudioEnvironment(theme = ENV_THEMES[0]) {
+    if (!this.pmrem) return;
+    this.currentEnvTheme = theme || ENV_THEMES[0];
+    this.updateShelfTheme(this.currentEnvTheme);
+    const id = this.currentEnvTheme.id || 'kitchen';
+    if (this.envCache.has(id)) {
+      this.scene.environment = this.envCache.get(id).texture;
+      return;
+    }
+
+    const c = theme?.envColors || {
+      shell: 0x162033,
+      left: 0xffffff,
+      right: 0xfff1d6,
+      top: 0xffffff,
+      rear: 0xbae6fd,
+      floor: 0x334155
+    };
+
+    const envScene = new THREE.Scene();
+
+    const roomGeo = new THREE.BoxGeometry(24, 18, 24);
+    const roomMat = new THREE.MeshBasicMaterial({ color: c.shell, side: THREE.BackSide });
+    envScene.add(new THREE.Mesh(roomGeo, roomMat));
+
+    const addSoftbox = (color, intensity, pos, rot, size) => {
+      const geo = new THREE.PlaneGeometry(size[0], size[1]);
+      const mat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(color).multiplyScalar(intensity),
+        side: THREE.DoubleSide
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(pos[0], pos[1], pos[2]);
+      mesh.rotation.set(rot[0], rot[1], rot[2]);
+      envScene.add(mesh);
+    };
+
+    addSoftbox(c.left, 2.8, [-9.5, 2.5, 3.5], [0, Math.PI / 2.2, 0], [2.4, 12]);
+    addSoftbox(c.right, 2.25, [9.5, 2.0, 2.8], [0, -Math.PI / 2.2, 0], [2.0, 11]);
+    addSoftbox(c.top, 1.9, [0, 8.6, 2.0], [Math.PI / 2, 0, 0], [10, 4.5]);
+    addSoftbox(c.rear, 2.15, [-2.5, 4.0, -10.5], [0, 0, 0], [12, 3.0]);
+    addSoftbox(c.floor, 0.55, [0, -8.5, 0], [-Math.PI / 2, 0, 0], [18, 18]);
+
+    const rt = this.pmrem.fromScene(envScene, 0.025);
+    this.envCache.set(id, rt);
+    this.scene.environment = rt.texture;
+
+    envScene.traverse((obj) => {
+      if (obj.geometry) obj.geometry.dispose();
+      if (obj.material) obj.material.dispose();
+    });
+  }
+
+  initLights() {
+    const ambient = new THREE.AmbientLight(0xfbeada, 0.9);
+    this.scene.add(ambient);
+
+    const sun = new THREE.DirectionalLight(0xfff4e0, 2.1);
+    sun.position.set(6, 18, 12);
+    sun.castShadow = true;
+    sun.shadow.mapSize.width = 1024;
+    sun.shadow.mapSize.height = 1024;
+    sun.shadow.camera.near = 0.5;
+    sun.shadow.camera.far = 45;
+    sun.shadow.camera.left = -14;
+    sun.shadow.camera.right = 14;
+    sun.shadow.camera.top = 16;
+    sun.shadow.camera.bottom = -12;
+    sun.shadow.bias = -0.0005;
+    this.scene.add(sun);
+
+    const rim = new THREE.DirectionalLight(0xdbeafe, 1.0);
+    rim.position.set(-6, 8, -6);
+    this.scene.add(rim);
+
+    this.lights = { ambient, sun, rim };
+  }
+
+  initTable() {
+    const tableGeo = new THREE.PlaneGeometry(40, 30);
+    const tableMat = new THREE.ShadowMaterial({
+      color: 0x080d18,
+      opacity: 0.48
+    });
+    this.tableMesh = new THREE.Mesh(tableGeo, tableMat);
+    this.tableMesh.rotation.x = -Math.PI / 2;
+    this.tableMesh.position.y = 0.0;
+    this.tableMesh.receiveShadow = true;
+    this.scene.add(this.tableMesh);
+  }
+
+  clearHint() {
+    if (this.hintTimer) {
+      clearTimeout(this.hintTimer);
+      this.hintTimer = null;
+    }
+    this.hintIndices.forEach((idx) => {
+      const b = this.bottles[idx];
+      if (!b) return;
+      b.halo.material.color.setHex(0x38bdf8);
+      b.halo.material.opacity = b.index === this.selectedBottleIndex ? 0.52 : 0.0;
+    });
+    this.hintIndices.clear();
+  }
+
+  clearSparkles() {
+    this.sparkles.forEach((s) => {
+      this.scene.remove(s.mesh);
+      s.mesh.material.dispose();
+    });
+    this.sparkles = [];
+  }
+
+  spawnSparkles(origin, colors = [0xfbbf24, 0xffffff], count = 24) {
+    for (let i = 0; i < count; i++) {
+      const colorHex = colors[i % colors.length];
+      const mat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 1.0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const mesh = new THREE.Mesh(SPARKLE_GEO, mat);
+      mesh.position.copy(origin);
+      mesh.renderOrder = 8;
+
+      const theta = Math.random() * Math.PI * 2;
+      const speed = 1.6 + Math.random() * 2.4;
+      const vy = 2.0 + Math.random() * 2.8;
+      const scale = 0.65 + Math.random() * 0.9;
+      mesh.scale.setScalar(scale);
+
+      this.scene.add(mesh);
+      this.sparkles.push({
+        mesh,
+        vx: Math.cos(theta) * speed,
+        vy,
+        vz: Math.sin(theta) * speed * 0.6 + 0.35,
+        rotSpeed: (Math.random() - 0.5) * 9,
+        age: 0,
+        life: 0.72 + Math.random() * 0.32
+      });
+    }
+  }
+
+  celebrateBottleComplete(index, colorHex = '#fbbf24') {
+    const bottle = this.bottles[index];
+    if (!bottle) return;
+
+    if (bottle.stopper) {
+      bottle.stopper.visible = true;
+      bottle.stopper.position.y = 4.45;
+      this.corkBounces = this.corkBounces.filter((c) => c.bottle !== bottle);
+      this.corkBounces.push({ bottle, elapsed: 0, duration: 0.44 });
+    }
+
+    bottle.liquid.triggerSlosh(0.24);
+
+    // Golden halo flash
+    bottle.halo.material.color.setHex(0xfbbf24);
+    bottle.halo.material.opacity = 0.85;
+    this.shimmerFlashes = this.shimmerFlashes.filter((f) => f.bottle !== bottle);
+    this.shimmerFlashes.push({ bottle, elapsed: 0, duration: 0.65 });
+
+    const burstOrigin = new THREE.Vector3(bottle.basePos.x, bottle.basePos.y + 3.85, bottle.basePos.z + 0.15);
+    this.spawnSparkles(burstOrigin, [0xfbbf24, 0xfef08a, new THREE.Color(colorHex).getHex(), 0xffffff], 26);
+  }
+
+  unlockBottleVisual(index) {
+    const bottle = this.bottles[index];
+    if (!bottle) return;
+    if (bottle.lockOverlay) {
+      bottle.lockOverlay.visible = false;
+    }
+    bottle.liquid.triggerSlosh(0.28);
+    bottle.halo.material.color.setHex(0x38bdf8);
+    bottle.halo.material.opacity = 0.82;
+    this.shimmerFlashes = this.shimmerFlashes.filter((f) => f.bottle !== bottle);
+    this.shimmerFlashes.push({ bottle, elapsed: 0, duration: 0.65 });
+
+    const origin = new THREE.Vector3(bottle.basePos.x, bottle.basePos.y + 3.22, bottle.basePos.z + 0.2);
+    this.spawnSparkles(origin, [0x38bdf8, 0xfbbf24, 0xe0f2fe, 0xffffff], 22);
+  }
+
+  setBottleLocked(index, isLocked) {
+    const bottle = this.bottles[index];
+    if (bottle && bottle.lockOverlay) {
+      bottle.lockOverlay.visible = Boolean(isLocked);
+    }
+  }
+
+  setColorblindMode(enabled) {
+    LiquidMesh.colorblindMode = Boolean(enabled);
+    this.bottles.forEach((b) => {
+      if (b.liquid) b.liquid.setColorblindMode(enabled);
+    });
+  }
+
+  disposeBottle(bottle) {
+    this.scene.remove(bottle.group);
+    if (bottle.liquid && bottle.liquid.dispose) {
+      bottle.liquid.dispose();
+    }
+    const disposedGeos = new Set();
+    const disposedMats = new Set();
+    bottle.group.traverse((obj) => {
+      if (obj.geometry && !disposedGeos.has(obj.geometry)) {
+        obj.geometry.dispose();
+        disposedGeos.add(obj.geometry);
+      }
+      if (obj.material) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach((mat) => {
+          if (!disposedMats.has(mat)) {
+            mat.dispose();
+            disposedMats.add(mat);
+          }
+        });
+      }
+    });
+    if (bottle.contactShadow) {
+      this.scene.remove(bottle.contactShadow);
+      bottle.contactShadow.geometry.dispose();
+      bottle.contactShadow.material.dispose();
+    }
+  }
+
+  disposeShelfRack() {
+    if (!this.shelfGroup) return;
+    this.scene.remove(this.shelfGroup);
+    const disposedGeos = new Set();
+    const disposedMats = new Set();
+    this.shelfGroup.traverse((obj) => {
+      if (obj.geometry && !disposedGeos.has(obj.geometry)) {
+        obj.geometry.dispose();
+        disposedGeos.add(obj.geometry);
+      }
+      if (obj.material && !disposedMats.has(obj.material)) {
+        obj.material.dispose();
+        disposedMats.add(obj.material);
+      }
+    });
+    this.shelfGroup = null;
+    this.shelfMaterials = null;
+  }
+
+  updateShelfTheme(theme) {
+    if (!this.shelfMaterials || !theme?.shelfColors) return;
+    const sc = theme.shelfColors;
+    if (this.shelfMaterials.wood) this.shelfMaterials.wood.color.setHex(sc.wood);
+    if (this.shelfMaterials.trim) this.shelfMaterials.trim.color.setHex(sc.trim);
+    if (this.shelfMaterials.post) this.shelfMaterials.post.color.setHex(sc.post);
+  }
+
+  buildShelfRack(layout) {
+    this.disposeShelfRack();
+
+    if (layout.rows <= 1) {
+      if (this.tableMesh) this.tableMesh.visible = true;
+      return;
+    }
+
+    if (this.tableMesh) this.tableMesh.visible = false;
+
+    const sc = this.currentEnvTheme?.shelfColors || {
+      wood: 0x5c3d28,
+      trim: 0xc99c62,
+      post: 0x3b2618
+    };
+
+    const shelfWidth = layout.maxCol * layout.spacingX + 1.45;
+    const shelfDepth = 1.85;
+    const shelfThickness = 0.22;
+    this.shelfHalfWidth = shelfWidth * 0.5;
+
+    const woodMat = new THREE.MeshStandardMaterial({
+      color: sc.wood,
+      roughness: 0.46,
+      metalness: 0.08,
+      envMapIntensity: 0.85
+    });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: sc.trim,
+      roughness: 0.26,
+      metalness: 0.72,
+      envMapIntensity: 1.35
+    });
+    const postMat = new THREE.MeshStandardMaterial({
+      color: sc.post,
+      roughness: 0.55,
+      metalness: 0.22,
+      envMapIntensity: 0.75
+    });
+
+    this.shelfMaterials = { wood: woodMat, trim: trimMat, post: postMat };
+    this.shelfGroup = new THREE.Group();
+    this.shelfGroup.name = 'apothecaryShelfRack';
+
+    const plankGeo = new THREE.BoxGeometry(shelfWidth, shelfThickness, shelfDepth);
+    const trimGeo = new THREE.BoxGeometry(shelfWidth + 0.04, 0.055, 0.06);
+    const railGeo = new THREE.BoxGeometry(shelfWidth - 0.3, 0.08, 0.18);
+
+    for (let r = 0; r < layout.rows; r++) {
+      const rowY = (layout.rows - 1 - r) * layout.rowSpacingY;
+
+      const plank = new THREE.Mesh(plankGeo, woodMat);
+      plank.position.set(0, rowY - shelfThickness * 0.5, 0);
+      plank.receiveShadow = true;
+      plank.castShadow = true;
+      this.shelfGroup.add(plank);
+
+      const trim = new THREE.Mesh(trimGeo, trimMat);
+      trim.position.set(0, rowY - 0.04, shelfDepth * 0.5 + 0.01);
+      this.shelfGroup.add(trim);
+
+      const rail = new THREE.Mesh(railGeo, postMat);
+      rail.position.set(0, rowY - shelfThickness - 0.04, -0.55);
+      this.shelfGroup.add(rail);
+    }
+
+    // Two rear vertical support posts connecting all tiers into one freestanding rack
+    const topShelfY = (layout.rows - 1) * layout.rowSpacingY;
+    const totalRackHeight = topShelfY + shelfThickness + 0.18;
+    const postGeo = new THREE.BoxGeometry(0.16, totalRackHeight, 0.18);
+    const postOffsetX = shelfWidth * 0.5 - 0.34;
+    const postCenterY = (topShelfY + 0.18 - shelfThickness) * 0.5;
+    const postZ = -shelfDepth * 0.44;
+
+    [-postOffsetX, postOffsetX].forEach((px) => {
+      const post = new THREE.Mesh(postGeo, postMat);
+      post.position.set(px, postCenterY, postZ);
+      post.castShadow = true;
+      post.receiveShadow = true;
+      this.shelfGroup.add(post);
+    });
+
+    this.scene.add(this.shelfGroup);
+  }
+
+  computeBottleLayout(total, isMobile) {
+    // 1 row on tabletop, 2 or 3 grounded shelf tiers for larger levels
+    const rows = isMobile
+      ? (total <= 4 ? 1 : total <= 10 ? 2 : 3)
+      : (total <= 7 ? 1 : total <= 12 ? 2 : 3);
+
+    const basePerRow = Math.floor(total / rows);
+    const extra = total % rows;
+    const rowCounts = Array.from({ length: rows }, (_, r) => basePerRow + (r < extra ? 1 : 0));
+    const maxCol = Math.max(...rowCounts);
+
+    const rowSpacingY = 4.45;
+    const spacingX = isMobile
+      ? 1.50
+      : (rows === 1 && total >= 6 ? 1.58 : (rows >= 2 ? 1.72 : 1.78));
+
+    const positions = [];
+    for (let r = 0; r < rows; r++) {
+      const countInRow = rowCounts[r];
+      const y = (rows - 1 - r) * rowSpacingY;
+      for (let c = 0; c < countInRow; c++) {
+        const x = (c - (countInRow - 1) * 0.5) * spacingX;
+        positions.push(new THREE.Vector3(x, y, 0));
+      }
+    }
+
+    return { rows, maxCol, rowCounts, rowSpacingY, spacingX, positions };
+  }
+
+  setupBoard(bottlesData, skin = 'classic', options = {}) {
+    const capacity = options.capacity || 4;
+    const lockedSet = options.lockedIndices instanceof Set
+      ? options.lockedIndices
+      : new Set(options.lockedIndices || []);
+    if (typeof options.colorblind === 'boolean') {
+      LiquidMesh.colorblindMode = options.colorblind;
+    }
+
+    this.bottleCapacity = capacity;
+    this.draggingBottle = null;
+    this.hoveredTargetIndex = null;
+    this.corkBounces = [];
+    this.shimmerFlashes = [];
+
+    if (this.pourAnimator) {
+      this.pourAnimator.cancel();
+    }
+    this.clearHint();
+    this.clearSparkles();
+    this.selectedBottleIndex = null;
+
+    this.bottles.forEach((b) => this.disposeBottle(b));
+    this.bottles = [];
+    this.contactShadows = [];
+
+    const total = bottlesData.length;
+    const isMobile = this.container.clientWidth < 768;
+    const layout = this.computeBottleLayout(total, isMobile);
+    this.currentRows = layout.rows;
+    this.maxRowY = (layout.rows - 1) * layout.rowSpacingY;
+    this.shelfHalfWidth = (layout.maxCol * layout.spacingX + 1.45) * 0.5;
+    this.buildShelfRack(layout);
+
+    for (let i = 0; i < total; i++) {
+      const bottleObj = BottleMesh.createBottle(skin, capacity);
+      const liquid = new LiquidMesh(skin, capacity);
+      bottleObj.group.add(liquid.group);
+
+      const pos = layout.positions[i];
+      bottleObj.group.position.copy(pos);
+      bottleObj.basePos = pos.clone();
+      bottleObj.targetY = pos.y;
+      bottleObj.liquid = liquid;
+      bottleObj.index = i;
+      bottleObj.isReceivingPour = false;
+
+      const shadowSize = Math.max(1.45, (bottleObj.spec?.baseRadius || 0.45) * 3.1);
+      const shadowGeo = new THREE.PlaneGeometry(shadowSize, shadowSize * 0.88);
+      const shadowMat = new THREE.MeshBasicMaterial({
+        map: this.contactShadowTexture,
+        transparent: true,
+        opacity: 0.44,
+        depthWrite: false
+      });
+      const contactShadow = new THREE.Mesh(shadowGeo, shadowMat);
+      contactShadow.rotation.x = -Math.PI / 2;
+      contactShadow.position.set(pos.x, pos.y + 0.012, pos.z);
+      contactShadow.renderOrder = 0;
+      this.scene.add(contactShadow);
+      bottleObj.contactShadow = contactShadow;
+      this.contactShadows.push(contactShadow);
+
+      liquid.update(bottlesData[i]);
+      if (bottleObj.stopper) {
+        bottleObj.stopper.visible = isBottleDataComplete(bottlesData[i], capacity);
+      }
+      if (bottleObj.lockOverlay) {
+        bottleObj.lockOverlay.visible = lockedSet.has(i);
+      }
+
+      this.scene.add(bottleObj.group);
+      this.bottles.push(bottleObj);
+    }
+
+    this.adjustCamera(layout, isMobile);
+  }
+
+  adjustCamera(layout, isMobile) {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    const aspect = w / Math.max(1, h);
+    const halfFovRad = THREE.MathUtils.degToRad(this.camera.fov * 0.5);
+
+    let targetZ;
+    let targetY;
+    let lookY;
+
+    if (layout.rows <= 1) {
+      if (aspect < 1.0) {
+        const reqWidth = layout.maxCol * layout.spacingX + 1.0;
+        targetZ = Math.max(12.2, (reqWidth * 0.5) / (Math.tan(halfFovRad) * aspect));
+        targetY = 3.2;
+      } else {
+        const reqWidth = layout.maxCol * layout.spacingX + 2.2;
+        const distByWidth = (reqWidth * 0.5) / (Math.tan(halfFovRad) * aspect);
+        targetZ = Math.max(8.6, distByWidth);
+        targetY = 3.35;
+      }
+      lookY = 2.35;
+    } else {
+      const minY = -0.25;
+      const maxY = (layout.rows - 1) * layout.rowSpacingY + 4.75;
+      const reqHeight = maxY - minY;
+      const centerY = (minY + maxY) * 0.5;
+      const reqWidth = layout.maxCol * layout.spacingX + 2.4;
+
+      const distByHeight = ((reqHeight / 0.78) * 0.5) / Math.tan(halfFovRad);
+      const distByWidth = ((reqWidth / 0.90) * 0.5) / (Math.tan(halfFovRad) * aspect);
+
+      targetZ = Math.max(distByHeight, distByWidth);
+      targetY = centerY + 1.1;
+      lookY = centerY - 0.15;
+    }
+
+    this.camera.aspect = aspect;
+    this.camera.position.set(0, targetY, targetZ);
+    this.camera.lookAt(0, lookY, 0);
+    this.camera.updateProjectionMatrix();
+  }
+
+  onWindowResize() {
+    if (!this.container) return;
+    const w = this.container.clientWidth;
+    const h = this.container.clientHeight;
+    this.camera.aspect = w / Math.max(1, h);
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+    this.backgroundManager.updateCoverAspect(this.scene, w, h);
+
+    if (this.bottles.length > 0) {
+      const isMobile = w < 768;
+      const layout = this.computeBottleLayout(this.bottles.length, isMobile);
+      const liftH = layout.rows >= 2 ? 0.46 : 0.65;
+      this.currentRows = layout.rows;
+      this.maxRowY = (layout.rows - 1) * layout.rowSpacingY;
+      this.shelfHalfWidth = (layout.maxCol * layout.spacingX + 1.45) * 0.5;
+      this.buildShelfRack(layout);
+
+      if (!this.pourAnimator || !this.pourAnimator.activeDonor) {
+        this.bottles.forEach((b, idx) => {
+          const p = layout.positions[idx];
+          b.basePos.copy(p);
+          b.group.position.x = p.x;
+          b.group.position.z = p.z;
+          b.targetY = b.index === this.selectedBottleIndex ? p.y + liftH : p.y;
+          b.group.position.y = b.targetY;
+          if (b.contactShadow) {
+            b.contactShadow.position.set(p.x, p.y + 0.012, p.z);
+          }
+        });
+      }
+      this.adjustCamera(layout, isMobile);
+    }
+  }
+
+  getBottleAtScreenCoords(clientX, clientY, ignoreIndex = null) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.mouse.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.mouse.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+
+    this.raycaster.setFromCamera(this.mouse, this.camera);
+
+    const hitTargets = this.bottles
+      .filter((b) => b.index !== ignoreIndex)
+      .map((b) => b.hitMesh);
+    const intersects = this.raycaster.intersectObjects(hitTargets, false);
+
+    if (intersects.length > 0) {
+      const hitObj = intersects[0].object;
+      const found = this.bottles.find((b) => b.hitMesh === hitObj);
+      return found ? found.index : null;
+    }
+    return null;
+  }
+
+  // --- Drag-to-Pour Visuals ---
+  startDragBottle(index) {
+    const bottle = this.bottles[index];
+    if (!bottle) return;
+    this.clearHint();
+    this.draggingBottle = bottle;
+    this.selectedBottleIndex = index;
+    this.dragPlane.set(new THREE.Vector3(0, 0, 1), -(bottle.basePos.z + 0.55));
+    this.dragPrevX = bottle.group.position.x;
+    bottle.halo.material.color.setHex(0x38bdf8);
+    bottle.halo.material.opacity = 0.52;
+    bottle.liquid.triggerSlosh(0.18);
+  }
+
+  updateDragBottle(clientX, clientY, hoveredTargetIdx, isValidTarget) {
+    const bottle = this.draggingBottle;
+    if (!bottle) return;
+
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.mouse.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.mouse.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.mouse, this.camera);
+
+    if (this.raycaster.ray.intersectPlane(this.dragPlane, this.dragIntersect)) {
+      const maxX = this.shelfHalfWidth + 1.2;
+      const nextX = THREE.MathUtils.clamp(this.dragIntersect.x, -maxX, maxX);
+      const nextY = THREE.MathUtils.clamp(this.dragIntersect.y - 1.75, 0.2, this.maxRowY + 3.4);
+      const dx = nextX - this.dragPrevX;
+      this.dragPrevX = nextX;
+
+      bottle.group.position.x = THREE.MathUtils.lerp(bottle.group.position.x, nextX, 0.42);
+      bottle.group.position.y = THREE.MathUtils.lerp(bottle.group.position.y, nextY, 0.42);
+      bottle.group.position.z = THREE.MathUtils.lerp(bottle.group.position.z, bottle.basePos.z + 0.55, 0.35);
+
+      let targetRotZ = THREE.MathUtils.clamp(-dx * 1.4, -0.35, 0.35);
+      if (hoveredTargetIdx !== null && isValidTarget && this.bottles[hoveredTargetIdx]) {
+        const targetPos = this.bottles[hoveredTargetIdx].basePos;
+        targetRotZ = bottle.group.position.x < targetPos.x ? -0.38 : 0.38;
+      }
+      bottle.group.rotation.z = THREE.MathUtils.lerp(bottle.group.rotation.z, targetRotZ, 0.25);
+      if (Math.abs(dx) > 0.02) {
+        bottle.liquid.triggerSlosh(THREE.MathUtils.clamp(-dx * 0.45, -0.18, 0.18));
+      }
+    }
+
+    // Update target hover glow
+    if (this.hoveredTargetIndex !== hoveredTargetIdx) {
+      if (this.hoveredTargetIndex !== null && this.bottles[this.hoveredTargetIndex] && this.hoveredTargetIndex !== bottle.index) {
+        this.bottles[this.hoveredTargetIndex].halo.material.color.setHex(0x38bdf8);
+        this.bottles[this.hoveredTargetIndex].halo.material.opacity = 0.0;
+      }
+      this.hoveredTargetIndex = hoveredTargetIdx;
+    }
+
+    if (hoveredTargetIdx !== null && this.bottles[hoveredTargetIdx] && hoveredTargetIdx !== bottle.index) {
+      const tb = this.bottles[hoveredTargetIdx];
+      tb.halo.material.color.setHex(isValidTarget ? 0x10b981 : 0xf43f5e);
+      tb.halo.material.opacity = 0.72;
+    }
+  }
+
+  endDragBottle(willPour = false) {
+    if (this.hoveredTargetIndex !== null && this.bottles[this.hoveredTargetIndex]) {
+      const tb = this.bottles[this.hoveredTargetIndex];
+      if (!this.draggingBottle || tb.index !== this.draggingBottle.index) {
+        tb.halo.material.color.setHex(0x38bdf8);
+        tb.halo.material.opacity = 0.0;
+      }
+    }
+    this.hoveredTargetIndex = null;
+
+    const bottle = this.draggingBottle;
+    this.draggingBottle = null;
+    if (bottle && !willPour) {
+      bottle.targetY = bottle.basePos.y;
+      bottle.halo.material.opacity = 0.0;
+      this.selectedBottleIndex = null;
+      bottle.liquid.triggerSlosh(0.16);
+    }
+  }
+
+  setSelectedBottle(index) {
+    this.clearHint();
+    const prevIdx = this.selectedBottleIndex;
+    this.selectedBottleIndex = index;
+    const liftHeight = this.currentRows >= 2 ? 0.46 : 0.65;
+
+    this.bottles.forEach((b) => {
+      if (b.index === index) {
+        b.targetY = b.basePos.y + liftHeight;
+        b.halo.material.color.setHex(0x38bdf8);
+        b.halo.material.opacity = 0.52;
+        if (prevIdx !== index) b.liquid.triggerSlosh(0.16);
+      } else {
+        b.targetY = b.basePos.y;
+        b.halo.material.color.setHex(0x38bdf8);
+        b.halo.material.opacity = 0.0;
+      }
+    });
+  }
+
+  clearSelectionForPour(donorIndex) {
+    this.clearHint();
+    this.selectedBottleIndex = null;
+    this.bottles.forEach((b) => {
+      b.halo.material.color.setHex(0x38bdf8);
+      b.halo.material.opacity = 0.0;
+      if (b.index !== donorIndex) {
+        b.targetY = b.basePos.y;
+      }
+    });
+  }
+
+  setBottleCompleted(index, isComplete) {
+    const bottle = this.bottles[index];
+    if (bottle && bottle.stopper) {
+      bottle.stopper.visible = Boolean(isComplete);
+    }
+  }
+
+  shakeBottle(index) {
+    const bottle = this.bottles[index];
+    if (!bottle) return;
+
+    bottle.liquid.triggerSlosh(0.32);
+    const origX = bottle.basePos.x;
+    const start = performance.now();
+    const duration = 260;
+
+    const anim = (t) => {
+      if (!this.bottles.includes(bottle)) return;
+      const elapsed = t - start;
+      if (elapsed < duration) {
+        const offset = Math.sin(elapsed * 0.09) * 0.13;
+        bottle.group.position.x = origX + offset;
+        requestAnimationFrame(anim);
+      } else {
+        bottle.group.position.x = origX;
+      }
+    };
+    requestAnimationFrame(anim);
+  }
+
+  highlightHint(fromIdx, toIdx) {
+    this.clearHint();
+    const bFrom = this.bottles[fromIdx];
+    const bTo = this.bottles[toIdx];
+
+    if (bFrom) {
+      bFrom.halo.material.color.setHex(0xf59e0b);
+      bFrom.halo.material.opacity = 0.85;
+      this.hintIndices.add(fromIdx);
+    }
+    if (bTo) {
+      bTo.halo.material.color.setHex(0x10b981);
+      bTo.halo.material.opacity = 0.85;
+      this.hintIndices.add(toIdx);
+    }
+
+    this.hintTimer = setTimeout(() => {
+      this.clearHint();
+    }, 1800);
+  }
+
+  updateBottleLiquid(index, segments) {
+    const bottle = this.bottles[index];
+    if (bottle) {
+      bottle.liquid.update(segments);
+      if (bottle.stopper) {
+        bottle.stopper.visible = isBottleDataComplete(segments, this.bottleCapacity);
+      }
+    }
+  }
+
+  startAnimationLoop() {
+    const clock = new THREE.Clock();
+
+    const animate = () => {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, clock.getDelta());
+      const elapsed = clock.getElapsedTime();
+      const lerpFactor = 1 - Math.exp(-14 * dt);
+
+      const pouringDonor = this.pourAnimator ? this.pourAnimator.activeDonor : null;
+
+      this.bottles.forEach((b) => {
+        if (b !== pouringDonor && b !== this.draggingBottle) {
+          b.group.position.x = THREE.MathUtils.lerp(b.group.position.x, b.basePos.x, lerpFactor);
+          b.group.position.y = THREE.MathUtils.lerp(b.group.position.y, b.targetY, lerpFactor);
+          b.group.position.z = THREE.MathUtils.lerp(b.group.position.z, b.basePos.z, lerpFactor);
+          b.group.rotation.z = THREE.MathUtils.lerp(b.group.rotation.z, 0, lerpFactor);
+
+          if (b.contactShadow) {
+            const liftDiv = this.currentRows >= 2 ? 0.46 : 0.65;
+            const lift = Math.max(0, Math.min(1, (b.group.position.y - b.basePos.y) / liftDiv));
+            b.contactShadow.material.opacity = THREE.MathUtils.lerp(0.44, 0.24, lift);
+            const s = THREE.MathUtils.lerp(1.0, 0.84, lift);
+            b.contactShadow.scale.set(s, s, 1);
+          }
+        }
+
+        // Sloshing gravity-level liquid tilt & rising micro-bubbles
+        b.liquid.updateSloshAndTilt(dt, b.group, b.isReceivingPour);
+        b.liquid.updateBubbles(dt, b.isReceivingPour);
+
+        if (b.liquid.meniscusMesh && b.liquid.meniscusMesh.visible) {
+          b.liquid.meniscusMesh.rotation.y = Math.sin(elapsed * 1.5 + b.index) * 0.05;
+        }
+      });
+
+      // Elastic cork-drop bounce animations
+      for (let i = this.corkBounces.length - 1; i >= 0; i--) {
+        const cb = this.corkBounces[i];
+        cb.elapsed += dt;
+        const t = Math.min(1, cb.elapsed / cb.duration);
+        // Overshoot bounce easing
+        const c4 = (2 * Math.PI) / 3;
+        const bounce = t === 1 ? 1 : 1 - Math.pow(2, -9 * t) * Math.cos((t * 10 - 0.75) * c4);
+        if (cb.bottle.stopper) {
+          cb.bottle.stopper.position.y = THREE.MathUtils.lerp(4.45, 3.55, Math.min(1.08, bounce));
+        }
+        if (t >= 1) {
+          if (cb.bottle.stopper) cb.bottle.stopper.position.y = 3.55;
+          this.corkBounces.splice(i, 1);
+        }
+      }
+
+      // Shimmer flash fade-outs
+      for (let i = this.shimmerFlashes.length - 1; i >= 0; i--) {
+        const sf = this.shimmerFlashes[i];
+        sf.elapsed += dt;
+        const t = Math.min(1, sf.elapsed / sf.duration);
+        if (sf.bottle.index !== this.selectedBottleIndex) {
+          sf.bottle.halo.material.opacity = (1 - t) * 0.82;
+        }
+        if (t >= 1) {
+          if (sf.bottle.index !== this.selectedBottleIndex) {
+            sf.bottle.halo.material.color.setHex(0x38bdf8);
+            sf.bottle.halo.material.opacity = 0.0;
+          }
+          this.shimmerFlashes.splice(i, 1);
+        }
+      }
+
+      // 3D sparkle burst particles
+      for (let i = this.sparkles.length - 1; i >= 0; i--) {
+        const s = this.sparkles[i];
+        s.age += dt;
+        if (s.age >= s.life) {
+          this.scene.remove(s.mesh);
+          s.mesh.material.dispose();
+          this.sparkles.splice(i, 1);
+          continue;
+        }
+        s.vy -= 6.5 * dt;
+        s.mesh.position.x += s.vx * dt;
+        s.mesh.position.y += s.vy * dt;
+        s.mesh.position.z += s.vz * dt;
+        s.mesh.rotation.x += s.rotSpeed * dt;
+        s.mesh.rotation.y += s.rotSpeed * dt;
+        const fade = 1 - s.age / s.life;
+        s.mesh.material.opacity = fade;
+        s.mesh.scale.setScalar(Math.max(0.01, fade * 1.1));
+      }
+
+      this.renderer.render(this.scene, this.camera);
+    };
+
+    animate();
+  }
+}
