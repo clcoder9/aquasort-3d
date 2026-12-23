@@ -230,7 +230,7 @@ export class SceneManager {
     const tableGeo = new THREE.PlaneGeometry(40, 30);
     const tableMat = new THREE.ShadowMaterial({
       color: 0x080d18,
-      opacity: 0.48
+      opacity: 0.26
     });
     this.tableMesh = new THREE.Mesh(tableGeo, tableMat);
     this.tableMesh.rotation.x = -Math.PI / 2;
@@ -467,6 +467,9 @@ export class SceneManager {
 
     if (layout.rows <= 1) {
       if (this.tableMesh) this.tableMesh.visible = true;
+      if (this.pourAnimator) {
+        this.pourAnimator.setShelfLayout({ rows: 1, maxRowY: 0, shelfFrontZ: 0 });
+      }
       return;
     }
 
@@ -479,9 +482,16 @@ export class SceneManager {
     };
 
     const shelfWidth = layout.maxCol * layout.spacingX + 1.45;
-    const shelfDepth = 1.85;
+    const shelfDepth = 1.62;
     const shelfThickness = 0.22;
     this.shelfHalfWidth = shelfWidth * 0.5;
+    if (this.pourAnimator) {
+      this.pourAnimator.setShelfLayout({
+        rows: layout.rows,
+        maxRowY: (layout.rows - 1) * layout.rowSpacingY,
+        shelfFrontZ: shelfDepth * 0.5 + 0.04
+      });
+    }
 
     const woodMat = new THREE.MeshStandardMaterial({
       color: sc.wood,
@@ -1086,7 +1096,7 @@ export class SceneManager {
           if (b.contactShadow) {
             const liftDiv = this.currentRows >= 2 ? 0.46 : 0.65;
             const lift = Math.max(0, Math.min(1, (b.group.position.y - b.basePos.y) / liftDiv));
-            b.contactShadow.position.set(b.basePos.x + shakeX, b.basePos.y + 0.012, b.basePos.z);
+            b.contactShadow.position.set(b.group.position.x, b.basePos.y + 0.012, b.basePos.z);
             b.contactShadow.material.opacity = THREE.MathUtils.lerp(0.44, 0.22, lift);
             const s = THREE.MathUtils.lerp(1.0, 0.84, lift);
             b.contactShadow.scale.set(s, s, 1);
@@ -1094,9 +1104,20 @@ export class SceneManager {
           if (b.causticGlow) {
             const liftDiv = this.currentRows >= 2 ? 0.46 : 0.65;
             const lift = Math.max(0, Math.min(1, (b.group.position.y - b.basePos.y) / liftDiv));
-            b.causticGlow.position.set(b.basePos.x + shakeX, b.basePos.y + 0.016, b.basePos.z);
+            b.causticGlow.position.set(b.group.position.x, b.basePos.y + 0.016, b.basePos.z);
             b.causticGlow.material.opacity = (b.causticBaseOpacity || 0) * THREE.MathUtils.lerp(1.0, 0.35, lift);
             const cs = THREE.MathUtils.lerp(1.0, 0.86, lift);
+            b.causticGlow.scale.set(cs, cs, 1);
+          }
+        } else if (b === this.draggingBottle) {
+          if (b.contactShadow) {
+            b.contactShadow.material.opacity = THREE.MathUtils.lerp(b.contactShadow.material.opacity, 0.12, lerpFactor);
+            const s = THREE.MathUtils.lerp(b.contactShadow.scale.x, 0.72, lerpFactor);
+            b.contactShadow.scale.set(s, s, 1);
+          }
+          if (b.causticGlow) {
+            b.causticGlow.material.opacity = THREE.MathUtils.lerp(b.causticGlow.material.opacity, (b.causticBaseOpacity || 0) * 0.1, lerpFactor);
+            const cs = THREE.MathUtils.lerp(b.causticGlow.scale.x, 0.76, lerpFactor);
             b.causticGlow.scale.set(cs, cs, 1);
           }
         }

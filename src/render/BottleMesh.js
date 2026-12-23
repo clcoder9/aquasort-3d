@@ -6,6 +6,7 @@ const SKIN_SPECS = {
   classic: {
     radialSegments: 48,
     baseRadius: 0.44,
+    neckRadius: 0.45,
     lipRadius: 0.47,
     haloRadius: 0.68,
     stopperRadius: 0.36,
@@ -26,6 +27,7 @@ const SKIN_SPECS = {
   flask: {
     radialSegments: 48,
     baseRadius: 0.62,
+    neckRadius: 0.365,
     lipRadius: 0.41,
     haloRadius: 0.85,
     stopperRadius: 0.33,
@@ -44,6 +46,7 @@ const SKIN_SPECS = {
   potion: {
     radialSegments: 48,
     baseRadius: 0.40,
+    neckRadius: 0.365,
     lipRadius: 0.41,
     haloRadius: 0.85,
     stopperRadius: 0.32,
@@ -62,6 +65,7 @@ const SKIN_SPECS = {
   decanter: {
     radialSegments: 8,
     baseRadius: 0.48,
+    neckRadius: 0.40,
     lipRadius: 0.43,
     haloRadius: 0.68,
     stopperRadius: 0.34,
@@ -79,6 +83,7 @@ const SKIN_SPECS = {
   chalice: {
     radialSegments: 48,
     baseRadius: 0.44,
+    neckRadius: 0.52,
     lipRadius: 0.48,
     haloRadius: 0.78,
     stopperRadius: 0.38,
@@ -230,7 +235,8 @@ export class BottleMesh {
     });
 
     const glassMesh = new THREE.Mesh(latheGeo, glassMaterial);
-    glassMesh.castShadow = true;
+    // Clear borosilicate glass shouldn't cast solid opaque shadows across empty bottles
+    glassMesh.castShadow = false;
     glassMesh.receiveShadow = false;
     glassMesh.renderOrder = 3;
     group.add(glassMesh);
@@ -302,9 +308,10 @@ export class BottleMesh {
     stopper.name = 'bottleStopper';
     group.add(stopper);
 
-    // Tall 5-layer carafe gold accent ring around shoulder
+    // Tall 5-layer carafe gold accent ring around shoulder (sized to actual skin neck)
+    const neckR = spec.neckRadius || spec.lipRadius;
     if (capacity >= 5) {
-      const bandGeo = new THREE.TorusGeometry(spec.lipRadius * 1.06, 0.022, 10, radialSegments === 8 ? 8 : 36);
+      const bandGeo = new THREE.TorusGeometry(neckR * 1.08, 0.022, 10, radialSegments === 8 ? 8 : 36);
       const bandMat = new THREE.MeshStandardMaterial({
         color: 0xf59e0b,
         roughness: 0.22,
@@ -320,7 +327,7 @@ export class BottleMesh {
     }
 
     // Color-Target Bottle crystal collar ring (hidden unless bottle has a target color)
-    const targetRingGeo = new THREE.TorusGeometry(spec.lipRadius * 1.12, 0.056, 12, radialSegments === 8 ? 8 : 40);
+    const targetRingGeo = new THREE.TorusGeometry(neckR * 1.12, 0.056, 12, radialSegments === 8 ? 8 : 40);
     const targetRingMat = new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
       emissive: 0xffffff,
@@ -344,7 +351,7 @@ export class BottleMesh {
     lockOverlay.visible = false;
     lockOverlay.name = 'lockOverlay';
 
-    const collarGeo = new THREE.TorusGeometry(spec.lipRadius * 1.03, 0.048, 12, radialSegments === 8 ? 8 : 36);
+    const collarGeo = new THREE.TorusGeometry(neckR * 1.06, 0.048, 12, radialSegments === 8 ? 8 : 36);
     const collarMat = new THREE.MeshPhysicalMaterial({
       color: 0x38bdf8,
       emissive: 0x0284c7,
@@ -382,7 +389,7 @@ export class BottleMesh {
     });
     const padlock = new THREE.Sprite(padlockMat);
     padlock.scale.set(0.72, 0.72, 1);
-    padlock.position.set(0, 3.20, spec.lipRadius + 0.18);
+    padlock.position.set(0, 3.20, neckR + 0.20);
     padlock.renderOrder = 7;
     lockOverlay.add(padlock);
 

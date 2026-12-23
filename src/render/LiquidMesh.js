@@ -28,10 +28,10 @@ const LIQUID_PROFILES = {
     radii: [0.48, 0.50, 0.49, 0.48, 0.46]
   },
   chalice: {
-    baseY: 0.92,
-    totalHeight: 2.02,
+    baseY: 0.96,
+    totalHeight: 2.00,
     radialSegments: 32,
-    radii: [0.38, 0.54, 0.59, 0.56, 0.48]
+    radii: [0.34, 0.52, 0.58, 0.55, 0.46]
   }
 };
 
@@ -104,6 +104,8 @@ function getSegmentVisual(seg) {
 
 const _tmpNormal = new THREE.Vector3();
 const _tmpPoint = new THREE.Vector3();
+const _tmpCapColor = new THREE.Color();
+const _whiteColor = new THREE.Color(0xffffff);
 
 export class LiquidMesh {
   constructor(skin = 'classic', capacity = 4) {
@@ -264,13 +266,13 @@ export class LiquidMesh {
     const seamMat = new THREE.MeshBasicMaterial({
       color: 0x020617,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.36,
       depthWrite: false,
       clippingPlanes: [this.clipPlane]
     });
     for (let i = 0; i < this.maxCapacity - 1; i++) {
       const seamRadius = this.radii[i + 1] * 0.995;
-      const seamGeo = new THREE.TorusGeometry(seamRadius, 0.015, 8, this.radialSegments === 8 ? 8 : 32);
+      const seamGeo = new THREE.TorusGeometry(seamRadius, 0.011, 8, this.radialSegments === 8 ? 8 : 32);
       const seam = new THREE.Mesh(seamGeo, seamMat);
       seam.rotation.x = Math.PI / 2;
       seam.position.y = this.baseY + (i + 1) * this.layerHeight;
@@ -309,6 +311,7 @@ export class LiquidMesh {
   }
 
   update(segments) {
+    this.revealAnims = [];
     const count = segments ? segments.length : 0;
     this.setAnimatedLevel(segments || [], count, null);
   }
@@ -382,8 +385,8 @@ export class LiquidMesh {
       this.meniscusMesh.position.y = this.getSurfaceY(level);
       this.meniscusMesh.scale.set(radius, 1, radius);
       if (topVisual) {
-        const capColor = new THREE.Color(topVisual.hex).lerp(new THREE.Color(0xffffff), 0.28);
-        this.meniscusMesh.material.color.copy(capColor);
+        _tmpCapColor.set(topVisual.hex).lerp(_whiteColor, 0.28);
+        this.meniscusMesh.material.color.copy(_tmpCapColor);
         this.meniscusMesh.material.emissive.set(topVisual.emissive);
         this.meniscusMesh.material.emissiveIntensity = 0.22;
       }

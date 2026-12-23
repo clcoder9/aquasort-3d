@@ -3,14 +3,18 @@
 import * as THREE from 'three';
 
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
-const TUBULAR_SEGMENTS = 24;
-const RADIAL_SEGMENTS = 10;
+const TUBULAR_SEGMENTS = 30;
+const RADIAL_SEGMENTS = 12;
 
-// Scratch vectors reused every frame (zero GC allocations during pours)
-const _cp0 = new THREE.Vector3();
-const _cp1 = new THREE.Vector3();
-const _cp2 = new THREE.Vector3();
-const _cp3 = new THREE.Vector3();
+// Scratch vectors & colors reused every frame (zero GC allocations during pours)
+const _cpStart = new THREE.Vector3();
+const _cpEnd = new THREE.Vector3();
+const _streamEnd = new THREE.Vector3();
+const _rotatedLip = new THREE.Vector3();
+const _streamStart = new THREE.Vector3();
+const _lipBend = new THREE.Vector3();
+const _mouthCenter = new THREE.Vector3();
+const _surfacePoint = new THREE.Vector3();
 const _p = new THREE.Vector3();
 const _tan = new THREE.Vector3();
 const _norm = new THREE.Vector3();
@@ -18,6 +22,7 @@ const _binorm = new THREE.Vector3();
 const _prevNorm = new THREE.Vector3();
 const _upFallback = new THREE.Vector3(0, 0, 1);
 const _altFallback = new THREE.Vector3(1, 0, 0);
+const _whiteColor = new THREE.Color(0xffffff);
 
 function smoothstep(t) {
   return t * t * (3 - 2 * t);
@@ -54,6 +59,9 @@ export class PourAnimator {
     this.splashDroplets = [];
     this.dropletMat = null;
     this.reducedMotion = false;
+    this.shelfRows = 1;
+    this.maxRowY = 0;
+    this.shelfFrontZ = 0;
     this.activeAnimId = null;
     this.activeDonor = null;
     this.activeReceiver = null;
@@ -64,19 +72,27 @@ export class PourAnimator {
     this.reducedMotion = Boolean(enabled);
   }
 
+  setShelfLayout({ rows = 1, maxRowY = 0, shelfFrontZ = 0 } = {}) {
+    this.shelfRows = rows;
+    this.maxRowY = maxRowY;
+    this.shelfFrontZ = shelfFrontZ;
+  }
+
   initStreamMesh() {
     const vertexCount = (TUBULAR_SEGMENTS + 1) * (RADIAL_SEGMENTS + 1);
     const positions = new Float32Array(vertexCount * 3);
     const normals = new Float32Array(vertexCount * 3);
     const indices = [];
 
+    // Outward CCW winding matching right-handed (_tan, _norm, _binorm) frame:
+    // (d - a) x (b - a) = +normal so front faces face camera & lights cleanly
     for (let i = 0; i < TUBULAR_SEGMENTS; i++) {
       for (let j = 0; j < RADIAL_SEGMENTS; j++) {
         const a = i * (RADIAL_SEGMENTS + 1) + j;
         const b = (i + 1) * (RADIAL_SEGMENTS + 1) + j;
         const c = (i + 1) * (RADIAL_SEGMENTS + 1) + (j + 1);
         const d = i * (RADIAL_SEGMENTS + 1) + (j + 1);
-        indices.push(a, b, d, b, c, d);
+        indices.push(a, d, b, b, d, c);
       }
     }
 
@@ -88,11 +104,11 @@ export class PourAnimator {
     const mat = new THREE.MeshPhysicalMaterial({
       color: 0x3b82f6,
       emissive: 0x1d4ed8,
-      emissiveIntensity: 0.25,
-      roughness: 0.08,
-      metalness: 0.05,
+      emissiveIntensity: 0.22,
+      roughness: 0.12,
+      metalness: 0.04,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
+      clearcoatRoughness: 0.05,
       transparent: true,
       opacity: 0.96
     });
@@ -144,13 +160,21 @@ export class PourAnimator {
     this.streamMesh.material.color.set(colorHex);
     this.streamMesh.material.emissive.set(emissiveHex || colorHex);
 
-    // Virtual phantom endpoint for smooth Catmull-Rom tangent (2 * streamStart - lipBend)
-    _cp0.copy(streamStart).multiplyScalar(2).sub(lipBend);
-    _cp1.copy(streamStart);
-    _cp2.copy(lipBend);
-    _cp3.copy(surfacePoint);
+    // Plunge stream slightly beneath the rising meniscus so there is never an air gap
+    _streamEnd.set(surfacePoint.x, surfacePoint.y - 0.04, surfacePoint.z);
 
-    // Split into 2-span interpolation via lipBend & mouthCenter blended smoothly
+    // Phantom endpoints for smooth C1 Catmull-Rom tangents across all 3 spans:
+    // span 0: streamStart -> lipBend, span 1: lipBend -> mouthCenter, span 2: mouthCenter -> _streamEnd
+    _cpStart.copy(streamStart).multiplyScalar(2).sub(lipBend);
+    _cpEnd.copy(_streamEnd).multiplyScalar(2).sub(mouthCenter);
+
+    const d0 = Math.max(1e-4, streamStart.distanceTo(lipBend));
+    const d1 = Math.max(1e-4, lipBend.distanceTo(mouthCenter));
+    const d2 = Math.max(1e-4, mouthCenter.distanceTo(_streamEnd));
+    const totalLen = d0 + d1 + d2;
+    const u1 = d0 / totalLen;
+    const u2 = (d0 + d1) / totalLen;
+
     const posAttr = this.streamGeo.attributes.position;
     const normAttr = this.streamGeo.attributes.normal;
     const posArr = posAttr.array;
@@ -158,14 +182,18 @@ export class PourAnimator {
 
     for (let i = 0; i <= TUBULAR_SEGMENTS; i++) {
       const u = i / TUBULAR_SEGMENTS;
-      if (u <= 0.5) {
-        const lt = u * 2;
-        evalCatmullRom(_cp0, streamStart, lipBend, mouthCenter, lt, _p);
-        evalCatmullRomTangent(_cp0, streamStart, lipBend, mouthCenter, lt, _tan);
+      if (u <= u1) {
+        const lt = u / u1;
+        evalCatmullRom(_cpStart, streamStart, lipBend, mouthCenter, lt, _p);
+        evalCatmullRomTangent(_cpStart, streamStart, lipBend, mouthCenter, lt, _tan);
+      } else if (u <= u2) {
+        const lt = (u - u1) / Math.max(1e-4, u2 - u1);
+        evalCatmullRom(streamStart, lipBend, mouthCenter, _streamEnd, lt, _p);
+        evalCatmullRomTangent(streamStart, lipBend, mouthCenter, _streamEnd, lt, _tan);
       } else {
-        const lt = (u - 0.5) * 2;
-        evalCatmullRom(streamStart, lipBend, mouthCenter, surfacePoint, lt, _p);
-        evalCatmullRomTangent(streamStart, lipBend, mouthCenter, surfacePoint, lt, _tan);
+        const lt = (u - u2) / Math.max(1e-4, 1 - u2);
+        evalCatmullRom(lipBend, mouthCenter, _streamEnd, _cpEnd, lt, _p);
+        evalCatmullRomTangent(lipBend, mouthCenter, _streamEnd, _cpEnd, lt, _tan);
       }
 
       if (i === 0) {
@@ -183,8 +211,11 @@ export class PourAnimator {
       _prevNorm.copy(_norm);
       _binorm.crossVectors(_tan, _norm).normalize();
 
-      // Subtle natural thinning toward bottom of falling stream
-      const ringRadius = radius * THREE.MathUtils.lerp(1.0, 0.72, u);
+      // Natural gravitational thinning + subtle living fluid ripple along the falling column
+      const ripple = this.reducedMotion
+        ? 1.0
+        : 1.0 + Math.sin(u * 15 - elapsedMs * 0.022) * 0.065 * Math.sin(u * Math.PI);
+      const ringRadius = radius * THREE.MathUtils.lerp(1.0, 0.72, u) * ripple;
 
       for (let j = 0; j <= RADIAL_SEGMENTS; j++) {
         const theta = (j / RADIAL_SEGMENTS) * Math.PI * 2;
@@ -219,7 +250,7 @@ export class PourAnimator {
     }
 
     if (this.dropletMat && !this.reducedMotion) {
-      this.dropletMat.color.set(colorHex).lerp(new THREE.Color(0xffffff), 0.25);
+      this.dropletMat.color.set(colorHex).lerp(_whiteColor, 0.25);
       const sec = elapsedMs * 0.001;
       for (let i = 0; i < this.splashDroplets.length; i++) {
         const drop = this.splashDroplets[i];
@@ -312,12 +343,20 @@ export class PourAnimator {
     const sideSign = approachFromLeft ? 1 : -1;
     const tiltDirection = approachFromLeft ? -1 : 1;
 
-    // Exact lip offset on the donor bottle and target hover point above & slightly in front of receiver mouth
-    const lipLocal = new THREE.Vector3(sideSign * 0.40, 3.64, 0);
+    // Skin-accurate lip offset & dynamic Z-clearance so donor never clips adjacent bottles or upper shelves
+    const lipRadius = (donorBottle.spec?.lipRadius || 0.44) * 0.94;
+    const bodyClearance = Math.max(0.54, (donorBottle.spec?.haloRadius || 0.68) * 0.80);
+    const hasShelfAbove = this.shelfRows > 1 && receiverPos.y < this.maxRowY - 0.1;
+    const pourZOffset = hasShelfAbove
+      ? (this.shelfFrontZ + bodyClearance + 0.16)
+      : (bodyClearance + 0.50);
+    const travelZArc = this.shelfRows > 1 ? 0.95 : 0.42;
+
+    const lipLocal = new THREE.Vector3(sideSign * lipRadius, 3.64, 0);
     const targetLipWorld = new THREE.Vector3(
       receiverPos.x - sideSign * 0.16,
-      receiverPos.y + 4.18,
-      receiverPos.z + 0.52
+      receiverPos.y + (hasShelfAbove ? 4.10 : 4.18),
+      receiverPos.z + pourZOffset
     );
 
     const getDonorBaseForAngle = (angle) => {
@@ -368,7 +407,7 @@ export class PourAnimator {
 
         donorGroup.position.lerpVectors(donorStartPos, startPourBase, ease);
         donorGroup.position.y += arc * 0.75;
-        donorGroup.position.z += arc * 0.35;
+        donorGroup.position.z += arc * travelZArc;
         donorGroup.rotation.z = THREE.MathUtils.lerp(0, startAngle, ease);
         setShadowForLift(ease);
 
@@ -405,20 +444,20 @@ export class PourAnimator {
         receiverLiquid.setAnimatedLevel(toSegmentsBefore, receiverLevel, color);
 
         if (t < 0.96) {
-          const rotatedLip = lipLocal.clone().applyAxisAngle(Z_AXIS, angle);
-          const streamStart = donorGroup.position.clone().add(rotatedLip);
-          const lipBend = new THREE.Vector3(
+          _rotatedLip.copy(lipLocal).applyAxisAngle(Z_AXIS, angle);
+          _streamStart.copy(donorGroup.position).add(_rotatedLip);
+          _lipBend.set(
             receiverPos.x - sideSign * 0.05,
-            receiverPos.y + 3.98,
-            receiverPos.z + 0.28
+            receiverPos.y + (hasShelfAbove ? 3.88 : 3.96),
+            THREE.MathUtils.lerp(receiverPos.z, _streamStart.z, 0.45)
           );
-          const mouthCenter = new THREE.Vector3(
+          _mouthCenter.set(
             receiverPos.x,
-            receiverPos.y + 3.55,
+            receiverPos.y + 3.48,
             receiverPos.z + 0.02
           );
           const surfaceY = receiverPos.y + receiverLiquid.getSurfaceY(receiverLevel);
-          const surfacePoint = new THREE.Vector3(
+          _surfacePoint.set(
             receiverPos.x,
             surfaceY,
             receiverPos.z
@@ -429,10 +468,10 @@ export class PourAnimator {
           const radius = THREE.MathUtils.lerp(0.015, 0.062, Math.max(0, Math.min(startTaper, endTaper)));
 
           this.updateStream(
-            streamStart,
-            lipBend,
-            mouthCenter,
-            surfacePoint,
+            _streamStart,
+            _lipBend,
+            _mouthCenter,
+            _surfacePoint,
             color.hex,
             color.emissive,
             radius,
@@ -460,7 +499,7 @@ export class PourAnimator {
 
         donorGroup.position.lerpVectors(endPourBase, donorHomePos, ease);
         donorGroup.position.y += arc * 0.35;
-        donorGroup.position.z += arc * 0.20;
+        donorGroup.position.z += arc * travelZArc;
         donorGroup.rotation.z = THREE.MathUtils.lerp(endAngle, 0, ease);
         setShadowForLift(1 - ease);
 
