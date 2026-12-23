@@ -75,6 +75,27 @@ const SKIN_SPECS = {
       [0.50, 3.63],
       [0.36, 3.66]
     ]
+  },
+  chalice: {
+    radialSegments: 48,
+    baseRadius: 0.44,
+    lipRadius: 0.48,
+    haloRadius: 0.78,
+    stopperRadius: 0.38,
+    points: [
+      [0.0, 0.0],
+      [0.46, 0.03],
+      [0.42, 0.14],
+      [0.20, 0.28],
+      [0.19, 0.74],
+      [0.48, 1.05],
+      [0.64, 1.65],
+      [0.60, 2.55],
+      [0.52, 3.12],
+      [0.46, 3.52],
+      [0.53, 3.62],
+      [0.44, 3.66]
+    ]
   }
 };
 
@@ -298,6 +319,26 @@ export class BottleMesh {
       group.add(band);
     }
 
+    // Color-Target Bottle crystal collar ring (hidden unless bottle has a target color)
+    const targetRingGeo = new THREE.TorusGeometry(spec.lipRadius * 1.12, 0.056, 12, radialSegments === 8 ? 8 : 40);
+    const targetRingMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.45,
+      roughness: 0.14,
+      metalness: 0.35,
+      clearcoat: 1.0,
+      transparent: true,
+      opacity: 0.96
+    });
+    const colorTargetRing = new THREE.Mesh(targetRingGeo, targetRingMat);
+    colorTargetRing.rotation.x = Math.PI / 2;
+    colorTargetRing.position.y = 3.16;
+    colorTargetRing.visible = false;
+    colorTargetRing.renderOrder = 5;
+    colorTargetRing.name = 'colorTargetRing';
+    group.add(colorTargetRing);
+
     // Locked Bottle Collar & Padlock Badge (hidden unless locked)
     const lockOverlay = new THREE.Group();
     lockOverlay.visible = false;
@@ -409,6 +450,7 @@ export class BottleMesh {
       rimMesh,
       stopper,
       lockOverlay,
+      colorTargetRing,
       halo,
       hitMesh,
       skin,

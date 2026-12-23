@@ -39,43 +39,114 @@ export const PALETTES = {
     { id: 14, name: 'Warm Sand', hex: '#D4A373', emissive: '#A47148' },
     { id: 15, name: 'Deep Teal', hex: '#0F766E', emissive: '#115E59' },
   ],
-  neon: [
-    { id: 0, name: 'Neon Red', hex: '#FF1744', emissive: '#D50000' },
-    { id: 1, name: 'Electric Blue', hex: '#2979FF', emissive: '#004ECB' },
-    { id: 2, name: 'Laser Yellow', hex: '#FFEA00', emissive: '#C7A500' },
-    { id: 3, name: 'Acid Green', hex: '#00E676', emissive: '#00B248' },
-    { id: 4, name: 'Solar Orange', hex: '#FF6D00', emissive: '#C43E00' },
-    { id: 5, name: 'Laser Purple', hex: '#AA00FF', emissive: '#7200CA' },
-    { id: 6, name: 'Cyber Cyan', hex: '#00E5FF', emissive: '#00B8D4' },
-    { id: 7, name: 'Hot Pink', hex: '#FF00A8', emissive: '#C5007C' },
-    { id: 8, name: 'Electric Lime', hex: '#C6FF00', emissive: '#90CC00' },
-    { id: 9, name: 'Neon Copper', hex: '#A15826', emissive: '#6D3712' },
-    { id: 10, name: 'Ice White', hex: '#F8FAFC', emissive: '#CBD5E1' },
-    { id: 11, name: 'Midnight Slate', hex: '#0F172A', emissive: '#020617' },
-    { id: 12, name: 'Neon Crimson', hex: '#9D174D', emissive: '#701A75' },
-    { id: 13, name: 'Ice Blue', hex: '#64B5F6', emissive: '#1E88E5' },
-    { id: 14, name: 'Amber Gold', hex: '#FFB300', emissive: '#FF8F00' },
-    { id: 15, name: 'Neon Teal', hex: '#00897B', emissive: '#005B4F' },
+  apothecary: [
+    { id: 0, name: 'Terracotta Clay', hex: '#A82E24', emissive: '#611812' },
+    { id: 1, name: 'Prussian Navy', hex: '#1C3863', emissive: '#0E1E38' },
+    { id: 2, name: 'Antique Ochre', hex: '#DEC03C', emissive: '#8C7418' },
+    { id: 3, name: 'Verdigris Teal', hex: '#167A72', emissive: '#0B4742' },
+    { id: 4, name: 'Warm Parchment', hex: '#EFE5CE', emissive: '#B8A98A' },
+    { id: 5, name: 'Mulberry Plum', hex: '#6C256F', emissive: '#3D1240' },
+    { id: 6, name: 'Botanical Sage', hex: '#84AC6A', emissive: '#4A6638' },
+    { id: 7, name: 'Dusty Rose', hex: '#DC8299', emissive: '#8F4659' },
+    { id: 8, name: 'Nordic Denim', hex: '#6399C7', emissive: '#355B7D' },
+    { id: 9, name: 'Walnut Umber', hex: '#54321E', emissive: '#2E190D' },
+    { id: 10, name: 'Obsidian Ink', hex: '#161B24', emissive: '#080B10' },
+    { id: 11, name: 'Copper Amber', hex: '#E07830', emissive: '#8F4616' },
+    { id: 12, name: 'Bordeaux Wine', hex: '#73182B', emissive: '#420B17' },
+    { id: 13, name: 'Moss Olive', hex: '#556B2F', emissive: '#2F3D18' },
+    { id: 14, name: 'Mauve Mist', hex: '#9E89B4', emissive: '#625075' },
+    { id: 15, name: 'Sandstone Clay', hex: '#C49A78', emissive: '#805E43' },
   ],
   pastel: [
-    { id: 0, name: 'Pastel Coral', hex: '#F87171', emissive: '#DC2626' },
-    { id: 1, name: 'Pastel Cobalt', hex: '#60A5FA', emissive: '#2563EB' },
-    { id: 2, name: 'Pastel Butter', hex: '#FDE047', emissive: '#CA8A04' },
-    { id: 3, name: 'Pastel Mint', hex: '#4ADE80', emissive: '#16A34A' },
-    { id: 4, name: 'Pastel Peach', hex: '#FB923C', emissive: '#EA580C' },
-    { id: 5, name: 'Pastel Lavender', hex: '#A78BFA', emissive: '#7C3AED' },
-    { id: 6, name: 'Pastel Aqua', hex: '#22D3EE', emissive: '#0891B2' },
-    { id: 7, name: 'Pastel Rose', hex: '#F472B6', emissive: '#DB2777' },
-    { id: 8, name: 'Pastel Pistachio', hex: '#A3E635', emissive: '#65A30D' },
-    { id: 9, name: 'Pastel Cocoa', hex: '#A16207', emissive: '#713F12' },
-    { id: 10, name: 'Pastel Cream', hex: '#FEFCE8', emissive: '#D6D3D1' },
-    { id: 11, name: 'Pastel Charcoal', hex: '#334155', emissive: '#0F172A' },
-    { id: 12, name: 'Pastel Plum', hex: '#9D174D', emissive: '#701A75' },
-    { id: 13, name: 'Pastel Sky', hex: '#93C5FD', emissive: '#3B82F6' },
-    { id: 14, name: 'Pastel Oat', hex: '#E7C8A0', emissive: '#B58958' },
-    { id: 15, name: 'Pastel Sage', hex: '#2DD4BF', emissive: '#0F766E' },
+    { id: 0, name: 'Strawberry Sorbet', hex: '#F06A7E', emissive: '#B03D50' },
+    { id: 1, name: 'Baby Sky', hex: '#7CC6FE', emissive: '#3B82C4' },
+    { id: 2, name: 'Buttercream', hex: '#FCE883', emissive: '#C4A835' },
+    { id: 3, name: 'Mint Frost', hex: '#72E6C2', emissive: '#35A382' },
+    { id: 4, name: 'Apricot Cream', hex: '#F9B872', emissive: '#BD793A' },
+    { id: 5, name: 'Lilac Cloud', hex: '#B89BFC', emissive: '#7657BD' },
+    { id: 6, name: 'Matcha Lime', hex: '#B0DE68', emissive: '#6E9932' },
+    { id: 7, name: 'Orchid Pink', hex: '#E892DF', emissive: '#A64D9C' },
+    { id: 8, name: 'Periwinkle Dusk', hex: '#6B7FD7', emissive: '#3E4F9E' },
+    { id: 9, name: 'Caramel Latte', hex: '#B88968', emissive: '#7A5236' },
+    { id: 10, name: 'Snow Cream', hex: '#FAF8F0', emissive: '#C8C4B6' },
+    { id: 11, name: 'Dove Slate', hex: '#5C6B7E', emissive: '#35404F' },
+    { id: 12, name: 'Berry Mousse', hex: '#B55D82', emissive: '#75314E' },
+    { id: 13, name: 'Glacier Aqua', hex: '#67D5E8', emissive: '#2E8EA1' },
+    { id: 14, name: 'Oat Milk', hex: '#E6D5B8', emissive: '#A89474' },
+    { id: 15, name: 'Eucalyptus', hex: '#5FA896', emissive: '#326B5D' },
+  ],
+  oceanic: [
+    { id: 0, name: 'Abyssal Coral', hex: '#E14B62', emissive: '#8C2335' },
+    { id: 1, name: 'Mariana Indigo', hex: '#1D4E89', emissive: '#0E2A4D' },
+    { id: 2, name: 'Sunlit Kelp', hex: '#C9C926', emissive: '#7E7E12' },
+    { id: 3, name: 'Reef Emerald', hex: '#109E7A', emissive: '#085E48' },
+    { id: 4, name: 'Mandarin Reef', hex: '#F08A24', emissive: '#9E530E' },
+    { id: 5, name: 'Sea Urchin', hex: '#7E4BB8', emissive: '#4A2575' },
+    { id: 6, name: 'Biolume Cyan', hex: '#12C4D9', emissive: '#097582' },
+    { id: 7, name: 'Anemone Pink', hex: '#E86CA8', emissive: '#963867' },
+    { id: 8, name: 'Seafoam Mint', hex: '#66D49E', emissive: '#33855C' },
+    { id: 9, name: 'Driftwood', hex: '#755139', emissive: '#452E1E' },
+    { id: 10, name: 'Sea Salt', hex: '#EDF4F7', emissive: '#A8BEC7' },
+    { id: 11, name: 'Trench Slate', hex: '#111C28', emissive: '#060B12' },
+    { id: 12, name: 'Crimson Starfish', hex: '#9E223A', emissive: '#591020' },
+    { id: 13, name: 'Lagoon Sky', hex: '#5FA8E8', emissive: '#2E689E' },
+    { id: 14, name: 'Warm Shell', hex: '#DEC4A2', emissive: '#998160' },
+    { id: 15, name: 'Deep Seaweed', hex: '#1B5E4A', emissive: '#0D362A' },
   ]
 };
+
+// FNV-1a 32-bit string hash for unique daily challenge seeds
+function hashStringFNV1a(str) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    hash ^= str.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+class MinHeap {
+  constructor() {
+    this.items = [];
+  }
+  get size() {
+    return this.items.length;
+  }
+  push(item) {
+    this.items.push(item);
+    let idx = this.items.length - 1;
+    while (idx > 0) {
+      const parent = (idx - 1) >> 1;
+      if (this.items[parent].priority <= this.items[idx].priority) break;
+      const tmp = this.items[parent];
+      this.items[parent] = this.items[idx];
+      this.items[idx] = tmp;
+      idx = parent;
+    }
+  }
+  pop() {
+    const top = this.items[0];
+    const last = this.items.pop();
+    if (this.items.length > 0) {
+      this.items[0] = last;
+      let idx = 0;
+      const len = this.items.length;
+      while (true) {
+        const left = (idx << 1) + 1;
+        const right = left + 1;
+        let smallest = idx;
+        if (left < len && this.items[left].priority < this.items[smallest].priority) smallest = left;
+        if (right < len && this.items[right].priority < this.items[smallest].priority) smallest = right;
+        if (smallest === idx) break;
+        const tmp = this.items[idx];
+        this.items[idx] = this.items[smallest];
+        this.items[smallest] = tmp;
+        idx = smallest;
+      }
+    }
+    return top;
+  }
+}
 
 export class LevelGenerator {
   static getLevelConfig(levelNum) {
@@ -132,6 +203,7 @@ export class LevelGenerator {
     // Special milestone mechanics in campaign
     const capacity = (levelNum >= 10 && levelNum % 10 === 0) ? 5 : 4;
     const lockedCount = (levelNum >= 25 && levelNum % 5 === 0) ? 1 : 0;
+    const colorTargetCount = (levelNum >= 32 && levelNum % 15 === 2) ? 1 : 0;
 
     return {
       levelNum,
@@ -141,7 +213,7 @@ export class LevelGenerator {
       capacity,
       mysteryMax,
       lockedCount,
-      keepEmptyBottles: levelNum <= 3
+      colorTargetCount
     };
   }
 
@@ -173,95 +245,42 @@ export class LevelGenerator {
     const palette = PALETTES[theme] || PALETTES.vibrant;
     let bottles = null;
     let lockedBottles = [];
-    const maxAttempts = (config.colorCount <= 5 || config.lockedCount > 0) ? 18 : 6;
+    let colorTargets = {};
+    const maxAttempts = (config.colorCount <= 5 || config.lockedCount > 0 || config.colorTargetCount > 0) ? 28 : 12;
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      const rng = mulberry32(seedBase + attempt * 7919);
+      const rng = mulberry32((seedBase + attempt * 7919) >>> 0);
       const poolSize = config.colorCount <= 8
         ? Math.min(palette.length, 8)
         : Math.min(palette.length, Math.max(12, config.colorCount));
       const corePool = palette.slice(0, poolSize);
       const selectedColors = fisherYatesShuffle(corePool, rng).slice(0, config.colorCount);
 
-      let candidate = [];
+      const candidate = [];
       const hasSolvedBottle = () => candidate.some(
         (b) => b.length === config.capacity && b.every((s) => s.colorId === b[0].colorId)
       );
 
-      if (config.keepEmptyBottles) {
-        // Fill ONLY the first colorCount bottles with mixed units so empty bottles stay 100% empty
-        const pool = [];
-        selectedColors.forEach((color) => {
-          for (let s = 0; s < config.capacity; s++) {
-            pool.push({
-              colorId: color.id,
-              name: color.name,
-              hex: color.hex,
-              emissive: color.emissive,
-              isMystery: false,
-              isRevealed: true
-            });
-          }
-        });
-        const shuffled = fisherYatesShuffle(pool, rng);
-        for (let i = 0; i < config.colorCount; i++) {
-          candidate.push(shuffled.slice(i * config.capacity, (i + 1) * config.capacity));
+      // Always keep the trailing emptyCount bottles completely empty & fill the first colorCount bottles
+      const pool = [];
+      selectedColors.forEach((color) => {
+        for (let s = 0; s < config.capacity; s++) {
+          pool.push({
+            colorId: color.id,
+            name: color.name,
+            hex: color.hex,
+            emissive: color.emissive,
+            isMystery: false,
+            isRevealed: true
+          });
         }
-        for (let e = 0; e < config.emptyCount; e++) {
-          candidate.push([]);
-        }
-      } else {
-        for (let i = 0; i < config.colorCount; i++) {
-          const color = selectedColors[i];
-          const bottle = [];
-          for (let s = 0; s < config.capacity; s++) {
-            bottle.push({
-              colorId: color.id,
-              name: color.name,
-              hex: color.hex,
-              emissive: color.emissive,
-              isMystery: false,
-              isRevealed: true
-            });
-          }
-          candidate.push(bottle);
-        }
-        for (let e = 0; e < config.emptyCount; e++) {
-          candidate.push([]);
-        }
-
-        const shuffleSteps = 18 + Math.min(config.levelNum || 20, 120) * 2;
-        let lastFrom = -1;
-        let lastTo = -1;
-
-        for (let step = 0; step < shuffleSteps; step++) {
-          const validMoves = [];
-          for (let from = 0; from < candidate.length; from++) {
-            if (candidate[from].length === 0) continue;
-            for (let to = 0; to < candidate.length; to++) {
-              if (from === to) continue;
-              if (candidate[to].length >= config.capacity) continue;
-              if (from === lastTo && to === lastFrom) continue;
-              validMoves.push({ from, to });
-            }
-          }
-          if (validMoves.length > 0) {
-            const move = validMoves[Math.floor(rng() * validMoves.length)];
-            candidate[move.to].push(candidate[move.from].pop());
-            lastFrom = move.from;
-            lastTo = move.to;
-          }
-        }
-
-        if (this.isStateSolved(candidate, config.capacity) || hasSolvedBottle()) {
-          for (let i = 0; i < 20; i++) {
-            const fromIdx = Math.floor(rng() * candidate.length);
-            const toIdx = Math.floor(rng() * candidate.length);
-            if (fromIdx !== toIdx && candidate[fromIdx].length > 0 && candidate[toIdx].length < config.capacity) {
-              candidate[toIdx].push(candidate[fromIdx].pop());
-            }
-          }
-        }
+      });
+      const shuffled = fisherYatesShuffle(pool, rng);
+      for (let i = 0; i < config.colorCount; i++) {
+        candidate.push(shuffled.slice(i * config.capacity, (i + 1) * config.capacity));
+      }
+      for (let e = 0; e < config.emptyCount; e++) {
+        candidate.push([]);
       }
 
       if (attempt < maxAttempts - 1 && (this.isStateSolved(candidate, config.capacity) || hasSolvedBottle())) {
@@ -277,12 +296,21 @@ export class LevelGenerator {
         }
       }
 
-      // Verify solvability for smaller, empty-preserved, or locked boards
-      if (config.colorCount <= 5 || config.lockedCount > 0) {
-        const solution = this.solve(candidate, config.capacity, 10000, candidateLocked);
-        if ((!solution || solution.length === 0) && attempt < maxAttempts - 1) {
-          continue;
-        }
+      // Assign color-target empty bottle if configured
+      const candidateColorTargets = {};
+      if (config.colorTargetCount > 0 && config.emptyCount > 0) {
+        const targetColor = selectedColors[0];
+        candidateColorTargets[config.colorCount] = {
+          colorId: targetColor.id,
+          name: targetColor.name,
+          hex: targetColor.hex
+        };
+      }
+
+      // Verify solvability for ALL generated boards using heuristic best-first search
+      const solution = this.solve(candidate, config.capacity, 10000, candidateLocked, candidateColorTargets);
+      if ((!solution || solution.length === 0) && attempt < maxAttempts - 1) {
+        continue;
       }
 
       // Apply mystery layers (top layer is ALWAYS visible)
@@ -303,6 +331,7 @@ export class LevelGenerator {
 
       bottles = candidate;
       lockedBottles = candidateLocked;
+      colorTargets = candidateColorTargets;
       break;
     }
 
@@ -315,22 +344,52 @@ export class LevelGenerator {
       config,
       bottles,
       lockedBottles,
+      colorTargets,
       capacity: config.capacity,
       initialState: JSON.parse(JSON.stringify(bottles)),
-      parMoves: Math.round(config.colorCount * (config.capacity === 5 ? 4.5 : 3.5) + config.mysteryMax * 2 + config.lockedCount * 2)
+      parMoves: Math.round(
+        config.colorCount * (config.capacity === 5 ? 4.5 : 3.5) +
+        config.mysteryMax * 2 +
+        config.lockedCount * 2 +
+        (config.colorTargetCount || 0) * 2
+      )
     };
   }
 
   static generateLevel(levelNum, theme = 'vibrant') {
     const config = this.getLevelConfig(levelNum);
-    const seedBase = levelNum * 2654435761 + 1337;
+    const seedBase = (levelNum * 2654435761 + 1337) >>> 0;
     return this.buildPuzzleFromConfig(config, seedBase, theme);
   }
 
   static generateDaily(dateString, theme = 'vibrant') {
-    const seed = dateString.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 0);
-    const fakeLevel = 50 + (Math.abs(seed) % 50);
-    const level = this.generateLevel(fakeLevel, theme);
+    const dailySeed = hashStringFNV1a(`aquasort-daily-${dateString}`);
+    let dow = 1;
+    if (dateString && dateString.length === 8) {
+      const y = parseInt(dateString.slice(0, 4), 10);
+      const m = parseInt(dateString.slice(4, 6), 10) - 1;
+      const d = parseInt(dateString.slice(6, 8), 10);
+      dow = new Date(y, m, d).getDay();
+    }
+
+    const colorCount = 6 + (dailySeed % 2);
+    const capacity = dow === 0 ? 5 : 4;
+    const lockedCount = (dow === 3 || dow === 6) ? 1 : 0;
+    const colorTargetCount = dow === 5 ? 1 : 0;
+    const mysteryMax = (dow === 0 || dow === 3 || dow === 5 || dow === 6) ? 1 : 2;
+
+    const dailyConfig = {
+      levelNum: dailySeed % 100000,
+      colorCount,
+      emptyCount: 2,
+      totalBottles: colorCount + 2,
+      capacity,
+      mysteryMax,
+      lockedCount,
+      colorTargetCount
+    };
+
+    const level = this.buildPuzzleFromConfig(dailyConfig, dailySeed, theme);
     level.isDaily = true;
     level.dateString = dateString;
     return level;
@@ -347,7 +406,7 @@ export class LevelGenerator {
         capacity: 5,
         mysteryMax: 0,
         lockedCount: 0,
-        keepEmptyBottles: true
+        colorTargetCount: 0
       };
       return this.buildPuzzleFromConfig(config, nowSeed + stage * 997, theme);
     }
@@ -361,9 +420,23 @@ export class LevelGenerator {
         capacity: 4,
         mysteryMax: 0,
         lockedCount: 1,
-        keepEmptyBottles: true
+        colorTargetCount: 0
       };
       return this.buildPuzzleFromConfig(config, nowSeed + stage * 1301, theme);
+    }
+
+    if (mode === 'colortarget') {
+      const config = {
+        levelNum: stage + 1,
+        colorCount: 5,
+        emptyCount: 2,
+        totalBottles: 7,
+        capacity: 4,
+        mysteryMax: 0,
+        lockedCount: 0,
+        colorTargetCount: 1
+      };
+      return this.buildPuzzleFromConfig(config, nowSeed + stage * 1613, theme);
     }
 
     // Timed Blitz: fast, escalating, always solvable with clean empty bottles
@@ -376,7 +449,7 @@ export class LevelGenerator {
       capacity: 4,
       mysteryMax: 0,
       lockedCount: 0,
-      keepEmptyBottles: true
+      colorTargetCount: 0
     };
     return this.buildPuzzleFromConfig(config, nowSeed + stage * 2027, theme);
   }
@@ -394,27 +467,56 @@ export class LevelGenerator {
   }
 
   /**
-   * Locked-aware BFS Solver to calculate next best move (Smart Hint & Auto-Solve)
+   * Heuristic Best-First Solver supporting locked bottles, unrevealed mystery layers, and color-target bottles
    */
-  static solve(bottles, capacity = 4, maxExplored = 6000, lockedIndices = []) {
+  static solve(bottles, capacity = 4, maxExplored = 10000, lockedIndices = [], colorTargets = null) {
     const simplifyState = (bState) => bState.map((b) => b.map((s) => s.colorId));
+    const getHiddenMasks = (bState) => bState.map((b) => {
+      let mask = 0;
+      for (let k = 0; k < b.length; k++) {
+        if (b[k].isMystery && !b[k].isRevealed) mask |= (1 << k);
+      }
+      return mask;
+    });
+
+    const targetColors = Array(bottles.length).fill(-1);
+    if (colorTargets instanceof Map) {
+      colorTargets.forEach((entry, idx) => {
+        if (idx >= 0 && idx < bottles.length && entry) {
+          targetColors[idx] = entry.colorId;
+        }
+      });
+    } else if (colorTargets && typeof colorTargets === 'object') {
+      for (const [k, entry] of Object.entries(colorTargets)) {
+        const idx = parseInt(k, 10);
+        if (Number.isFinite(idx) && idx >= 0 && idx < bottles.length && entry) {
+          targetColors[idx] = entry.colorId;
+        }
+      }
+    }
+
     const initialLocked = Array.isArray(lockedIndices)
       ? lockedIndices.filter((i) => i >= 0 && i < bottles.length)
       : [...lockedIndices];
 
-    const serializeState = (sState, locked) => {
-      if (!locked || locked.length === 0) {
-        return sState.map((b) => b.join(',')).sort().join('|');
-      }
+    const serializeState = (sState, hiddenMasks, locked) => {
       const lockedSet = new Set(locked);
-      return sState.map((b, idx) => `${lockedSet.has(idx) ? 'L' : ''}${b.join(',')}`).sort().join('|');
+      return sState.map((b, idx) => {
+        const lockPrefix = lockedSet.has(idx) ? 'L' : '';
+        const mysteryPrefix = hiddenMasks[idx] !== 0 ? `M${hiddenMasks[idx]}:` : '';
+        const targetPrefix = targetColors[idx] !== -1 ? `T${targetColors[idx]}:` : '';
+        return `${lockPrefix}${mysteryPrefix}${targetPrefix}${b.join(',')}`;
+      }).sort().join('|');
     };
 
-    const isSimpleSolved = (sState) => {
-      for (const b of sState) {
+    const isSimpleSolved = (sState, hiddenMasks) => {
+      for (let idx = 0; idx < sState.length; idx++) {
+        const b = sState[idx];
         if (b.length === 0) continue;
+        if (hiddenMasks[idx] !== 0) return false;
         if (b.length !== capacity) return false;
         const c = b[0];
+        if (targetColors[idx] !== -1 && c !== targetColors[idx]) return false;
         for (let i = 1; i < b.length; i++) {
           if (b[i] !== c) return false;
         }
@@ -422,20 +524,62 @@ export class LevelGenerator {
       return true;
     };
 
-    const initialState = simplifyState(bottles);
-    if (isSimpleSolved(initialState)) return [];
+    const scoreState = (sState, hiddenMasks, locked, depth) => {
+      let score = locked.length * 10 + depth * 0.25;
+      for (let idx = 0; idx < sState.length; idx++) {
+        const b = sState[idx];
+        let mask = hiddenMasks[idx];
+        while (mask !== 0) {
+          score += 3;
+          mask &= mask - 1;
+        }
+        if (b.length === 0) continue;
 
-    const queue = [{ state: initialState, locked: initialLocked, path: [] }];
+        let allSame = true;
+        for (let k = 1; k < b.length; k++) {
+          if (b[k] !== b[k - 1]) {
+            score += 4;
+            allSame = false;
+          }
+        }
+        if (!allSame || b.length < capacity || hiddenMasks[idx] !== 0) {
+          score += 2;
+        }
+        if ((hiddenMasks[idx] & 1) === 0) {
+          const baseColor = b[0];
+          let run = 1;
+          for (let k = 1; k < b.length; k++) {
+            if ((hiddenMasks[idx] & (1 << k)) !== 0 || b[k] !== baseColor) break;
+            run++;
+          }
+          score -= run;
+        }
+      }
+      return score;
+    };
+
+    const initialState = simplifyState(bottles);
+    const initialHiddenMasks = getHiddenMasks(bottles);
+    if (isSimpleSolved(initialState, initialHiddenMasks)) return [];
+
+    const heap = new MinHeap();
+    heap.push({
+      priority: scoreState(initialState, initialHiddenMasks, initialLocked, 0),
+      state: initialState,
+      hiddenMasks: initialHiddenMasks,
+      locked: initialLocked,
+      path: []
+    });
     const visited = new Set();
-    visited.add(serializeState(initialState, initialLocked));
+    visited.add(serializeState(initialState, initialHiddenMasks, initialLocked));
 
     let count = 0;
 
-    while (queue.length > 0 && count < maxExplored) {
+    while (heap.size > 0 && count < maxExplored) {
       count++;
-      const { state, locked, path } = queue.shift();
+      const { state, hiddenMasks, locked, path } = heap.pop();
 
-      if (isSimpleSolved(state)) {
+      if (isSimpleSolved(state, hiddenMasks)) {
         return path;
       }
 
@@ -446,13 +590,18 @@ export class LevelGenerator {
         const fromBottle = state[i];
         if (fromBottle.length === 0) continue;
 
-        if (fromBottle.length === capacity && fromBottle.every((c) => c === fromBottle[0])) {
+        if (
+          hiddenMasks[i] === 0 &&
+          fromBottle.length === capacity &&
+          fromBottle.every((c) => c === fromBottle[0])
+        ) {
           continue;
         }
 
         const topColor = fromBottle[fromBottle.length - 1];
         let consecutive = 0;
         for (let cIdx = fromBottle.length - 1; cIdx >= 0; cIdx--) {
+          if ((hiddenMasks[i] & (1 << cIdx)) !== 0) break;
           if (fromBottle[cIdx] === topColor) consecutive++;
           else break;
         }
@@ -461,10 +610,15 @@ export class LevelGenerator {
           if (i === j || lockedSet.has(j)) continue;
           const toBottle = state[j];
 
+          if (targetColors[j] !== -1 && targetColors[j] !== topColor) {
+            continue;
+          }
+
           if (toBottle.length < capacity) {
             const canPour = toBottle.length === 0 || toBottle[toBottle.length - 1] === topColor;
             if (canPour) {
-              if (toBottle.length === 0 && consecutive === fromBottle.length) {
+              const movesIntoOwnTarget = targetColors[j] === topColor && targetColors[i] !== topColor;
+              if (toBottle.length === 0 && consecutive === fromBottle.length && !movesIntoOwnTarget) {
                 continue;
               }
 
@@ -472,19 +626,29 @@ export class LevelGenerator {
               const unitsToMove = Math.min(consecutive, space);
 
               const nextState = state.map((b) => [...b]);
+              const nextHiddenMasks = [...hiddenMasks];
               for (let u = 0; u < unitsToMove; u++) {
                 nextState[i].pop();
                 nextState[j].push(topColor);
               }
+              if (nextState[i].length > 0) {
+                nextHiddenMasks[i] &= ~(1 << (nextState[i].length - 1));
+              }
 
-              const completedTarget = nextState[j].length === capacity && nextState[j].every((c) => c === topColor);
+              const completedTarget =
+                nextHiddenMasks[j] === 0 &&
+                nextState[j].length === capacity &&
+                nextState[j].every((c) => c === topColor);
               const nextLocked = (completedTarget && locked.length > 0) ? [] : locked;
 
-              const key = serializeState(nextState, nextLocked);
+              const key = serializeState(nextState, nextHiddenMasks, nextLocked);
               if (!visited.has(key)) {
                 visited.add(key);
-                queue.push({
+                const nextDepth = path.length + 1;
+                heap.push({
+                  priority: scoreState(nextState, nextHiddenMasks, nextLocked, nextDepth),
                   state: nextState,
+                  hiddenMasks: nextHiddenMasks,
                   locked: nextLocked,
                   path: [...path, { from: i, to: j, count: unitsToMove }]
                 });

@@ -27,6 +27,28 @@ function createContactShadowTexture() {
   return tex;
 }
 
+function createCausticTexture() {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  const grad = ctx.createRadialGradient(size / 2, size / 2, size * 0.04, size / 2, size / 2, size * 0.48);
+  grad.addColorStop(0, 'rgba(255, 255, 255, 0.85)');
+  grad.addColorStop(0.32, 'rgba(255, 255, 255, 0.52)');
+  grad.addColorStop(0.55, 'rgba(255, 255, 255, 0.22)');
+  grad.addColorStop(0.75, 'rgba(255, 255, 255, 0.08)');
+  grad.addColorStop(1, 'rgba(255, 255, 255, 0.0)');
+
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function isBottleDataComplete(segments, capacity = 4) {
   if (!segments || segments.length !== capacity) return false;
   const firstColor = segments[0].colorId;
@@ -53,6 +75,7 @@ export class SceneManager {
     this.sparkles = [];
     this.corkBounces = [];
     this.shimmerFlashes = [];
+    this.shakes = [];
     this.lights = {};
     this.tableMesh = null;
     this.shelfGroup = null;
@@ -64,8 +87,20 @@ export class SceneManager {
     this.envCache = new Map();
     this.pmrem = null;
     this.contactShadowTexture = createContactShadowTexture();
+    this.causticTexture = createCausticTexture();
     this.pourAnimator = null;
     this.backgroundManager = new BackgroundManager();
+
+    this.reducedMotionQuery = typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(prefers-reduced-motion: reduce)')
+      : null;
+    this.reducedMotion = Boolean(this.reducedMotionQuery && this.reducedMotionQuery.matches);
+    if (this.reducedMotionQuery && this.reducedMotionQuery.addEventListener) {
+      this.reducedMotionQuery.addEventListener('change', (e) => {
+        this.reducedMotion = e.matches;
+        if (this.pourAnimator) this.pourAnimator.setReducedMotion(this.reducedMotion);
+      });
+    }
 
     this.selectedBottleIndex = null;
     this.draggingBottle = null;
@@ -85,6 +120,7 @@ export class SceneManager {
     this.initTable();
 
     this.pourAnimator = new PourAnimator(this.scene);
+    this.pourAnimator.setReducedMotion(this.reducedMotion);
     this.backgroundManager.updateCoverAspect(this.scene, w, h);
     const initialTheme = this.backgroundManager.applyTheme(0, this.scene, this.lights);
     this.applyStudioEnvironment(initialTheme);
@@ -262,23 +298,44 @@ export class SceneManager {
     const bottle = this.bottles[index];
     if (!bottle) return;
 
-    if (bottle.stopper) {
-      bottle.stopper.visible = true;
-      bottle.stopper.position.y = 4.45;
-      this.corkBounces = this.corkBounces.filter((c) => c.bottle !== bottle);
-      this.corkBounces.push({ bottle, elapsed: 0, duration: 0.44 });
+    if (bottle.colorTargetRing) {
+      bottle.colorTargetRing.visible = false;
     }
 
-    bottle.liquid.triggerSlosh(0.24);
+    if (bottle.stopper) {
+      bottle.stopper.visible = true;
+      if (this.reducedMotion) {
+        bottle.stopper.position.y = 3.55;
+      } else {
+        bottle.stopper.position.y = 4.45;
+        this.corkBounces = this.corkBounces.filter((c) => c.bottle !== bottle);
+        this.corkBounces.push({ bottle, elapsed: 0, duration: 0.44 });
+      }
+    }
+
+    if (!this.reducedMotion) {
+      bottle.liquid.triggerSlosh(0.24);
+      const burstOrigin = new THREE.Vector3(bottle.basePos.x, bottle.basePos.y + 3.85, bottle.basePos.z + 0.15);
+      this.spawnSparkles(burstOrigin, [0xfbbf24, 0xfef08a, new THREE.Color(colorHex).getHex(), 0xffffff], 26);
+    }
 
     // Golden halo flash
     bottle.halo.material.color.setHex(0xfbbf24);
     bottle.halo.material.opacity = 0.85;
     this.shimmerFlashes = this.shimmerFlashes.filter((f) => f.bottle !== bottle);
     this.shimmerFlashes.push({ bottle, elapsed: 0, duration: 0.65 });
+  }
 
-    const burstOrigin = new THREE.Vector3(bottle.basePos.x, bottle.basePos.y + 3.85, bottle.basePos.z + 0.15);
-    this.spawnSparkles(burstOrigin, [0xfbbf24, 0xfef08a, new THREE.Color(colorHex).getHex(), 0xffffff], 26);
+  celebrateMysteryReveal(bottleIdx, layerIdx, colorHex, emissiveHex) {
+    const bottle = this.bottles[bottleIdx];
+    if (!bottle) return;
+    bottle.liquid.triggerRevealAnimation(layerIdx, colorHex, emissiveHex, this.reducedMotion);
+    if (!this.reducedMotion) {
+      bottle.liquid.triggerSlosh(0.16);
+      const layerY = bottle.basePos.y + bottle.liquid.baseY + (layerIdx + 0.5) * bottle.liquid.layerHeight;
+      const origin = new THREE.Vector3(bottle.basePos.x, layerY, bottle.basePos.z + 0.45);
+      this.spawnSparkles(origin, [0xfbbf24, 0xfef08a, new THREE.Color(colorHex).getHex(), 0xffffff], 16);
+    }
   }
 
   unlockBottleVisual(index) {
@@ -287,14 +344,15 @@ export class SceneManager {
     if (bottle.lockOverlay) {
       bottle.lockOverlay.visible = false;
     }
-    bottle.liquid.triggerSlosh(0.28);
+    if (!this.reducedMotion) {
+      bottle.liquid.triggerSlosh(0.28);
+      const origin = new THREE.Vector3(bottle.basePos.x, bottle.basePos.y + 3.22, bottle.basePos.z + 0.2);
+      this.spawnSparkles(origin, [0x38bdf8, 0xfbbf24, 0xe0f2fe, 0xffffff], 22);
+    }
     bottle.halo.material.color.setHex(0x38bdf8);
     bottle.halo.material.opacity = 0.82;
     this.shimmerFlashes = this.shimmerFlashes.filter((f) => f.bottle !== bottle);
     this.shimmerFlashes.push({ bottle, elapsed: 0, duration: 0.65 });
-
-    const origin = new THREE.Vector3(bottle.basePos.x, bottle.basePos.y + 3.22, bottle.basePos.z + 0.2);
-    this.spawnSparkles(origin, [0x38bdf8, 0xfbbf24, 0xe0f2fe, 0xffffff], 22);
   }
 
   setBottleLocked(index, isLocked) {
@@ -304,11 +362,43 @@ export class SceneManager {
     }
   }
 
-  setColorblindMode(enabled) {
-    LiquidMesh.colorblindMode = Boolean(enabled);
-    this.bottles.forEach((b) => {
-      if (b.liquid) b.liquid.setColorblindMode(enabled);
+  setBottleColorTarget(index, targetColor) {
+    const bottle = this.bottles[index];
+    if (!bottle || !bottle.colorTargetRing) return;
+    if (targetColor) {
+      bottle.colorTargetRing.visible = true;
+      bottle.colorTargetRing.material.color.set(targetColor.hex);
+      bottle.colorTargetRing.material.emissive.set(targetColor.hex);
+    } else {
+      bottle.colorTargetRing.visible = false;
+    }
+  }
+
+  updateColorTargets(colorTargetsMap) {
+    this.bottles.forEach((b, idx) => {
+      const target = colorTargetsMap instanceof Map ? colorTargetsMap.get(idx) : null;
+      const isComplete = b.stopper && b.stopper.visible;
+      this.setBottleColorTarget(idx, target && !isComplete ? target : null);
     });
+  }
+
+  updateBottleCaustic(bottle, segments) {
+    if (!bottle || !bottle.causticGlow) return;
+    if (!segments || segments.length === 0) {
+      bottle.causticBaseOpacity = 0;
+      bottle.causticGlow.material.opacity = 0;
+      bottle.causticGlow.visible = false;
+      return;
+    }
+    const bottom = segments[0];
+    const isHidden = bottom.isMystery && !bottom.isRevealed;
+    const isComplete = isBottleDataComplete(segments, this.bottleCapacity);
+    const hex = isHidden ? '#64748b' : bottom.hex;
+    const baseOpacity = isHidden ? 0.16 : isComplete ? 0.48 : 0.34;
+    bottle.causticGlow.material.color.set(hex);
+    bottle.causticBaseOpacity = baseOpacity;
+    bottle.causticGlow.material.opacity = baseOpacity;
+    bottle.causticGlow.visible = true;
   }
 
   disposeBottle(bottle) {
@@ -337,6 +427,11 @@ export class SceneManager {
       this.scene.remove(bottle.contactShadow);
       bottle.contactShadow.geometry.dispose();
       bottle.contactShadow.material.dispose();
+    }
+    if (bottle.causticGlow) {
+      this.scene.remove(bottle.causticGlow);
+      bottle.causticGlow.geometry.dispose();
+      bottle.causticGlow.material.dispose();
     }
   }
 
@@ -481,20 +576,98 @@ export class SceneManager {
     return { rows, maxCol, rowCounts, rowSpacingY, spacingX, positions };
   }
 
+  createBottleInstance(index, pos, segments, skin, capacity, lockedSet, colorTargetsMap, introOpts = {}) {
+    const bottleObj = BottleMesh.createBottle(skin, capacity);
+    const liquid = new LiquidMesh(skin, capacity);
+    bottleObj.group.add(liquid.group);
+
+    bottleObj.group.position.copy(pos);
+    bottleObj.basePos = pos.clone();
+    bottleObj.targetY = pos.y;
+    bottleObj.liquid = liquid;
+    bottleObj.index = index;
+    bottleObj.isReceivingPour = false;
+    bottleObj.introDelay = introOpts.delay ?? 0;
+    bottleObj.introActive = Boolean(introOpts.dropIn && !this.reducedMotion);
+    bottleObj.popInTimer = introOpts.popIn && !this.reducedMotion ? 0 : -1;
+
+    if (bottleObj.introActive) {
+      bottleObj.group.position.y = pos.y + 1.35;
+      bottleObj.group.scale.setScalar(0.92);
+    } else if (bottleObj.popInTimer >= 0) {
+      bottleObj.group.scale.setScalar(0.05);
+    }
+
+    const shadowSize = Math.max(1.45, (bottleObj.spec?.baseRadius || 0.45) * 3.1);
+    const shadowGeo = new THREE.PlaneGeometry(shadowSize, shadowSize * 0.88);
+    const shadowMat = new THREE.MeshBasicMaterial({
+      map: this.contactShadowTexture,
+      transparent: true,
+      opacity: 0.44,
+      depthWrite: false
+    });
+    const contactShadow = new THREE.Mesh(shadowGeo, shadowMat);
+    contactShadow.rotation.x = -Math.PI / 2;
+    contactShadow.position.set(pos.x, pos.y + 0.012, pos.z);
+    contactShadow.renderOrder = 0;
+    this.scene.add(contactShadow);
+    bottleObj.contactShadow = contactShadow;
+    this.contactShadows.push(contactShadow);
+
+    // Subtle color-tinted caustic glow pool beneath each bottle matching bottom layer
+    const causticSize = shadowSize * 1.18;
+    const causticGeo = new THREE.PlaneGeometry(causticSize, causticSize * 0.92);
+    const causticMat = new THREE.MeshBasicMaterial({
+      map: this.causticTexture,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const causticGlow = new THREE.Mesh(causticGeo, causticMat);
+    causticGlow.rotation.x = -Math.PI / 2;
+    causticGlow.position.set(pos.x, pos.y + 0.016, pos.z);
+    causticGlow.renderOrder = 1;
+    causticGlow.visible = false;
+    this.scene.add(causticGlow);
+    bottleObj.causticGlow = causticGlow;
+    bottleObj.causticBaseOpacity = 0;
+
+    liquid.update(segments);
+    const isComplete = isBottleDataComplete(segments, capacity);
+    if (bottleObj.stopper) {
+      bottleObj.stopper.visible = isComplete;
+    }
+    if (bottleObj.lockOverlay) {
+      bottleObj.lockOverlay.visible = lockedSet.has(index);
+    }
+    const targetColor = colorTargetsMap instanceof Map ? colorTargetsMap.get(index) : null;
+    if (bottleObj.colorTargetRing && targetColor && !isComplete) {
+      bottleObj.colorTargetRing.visible = true;
+      bottleObj.colorTargetRing.material.color.set(targetColor.hex);
+      bottleObj.colorTargetRing.material.emissive.set(targetColor.hex);
+    }
+    this.updateBottleCaustic(bottleObj, segments);
+
+    this.scene.add(bottleObj.group);
+    return bottleObj;
+  }
+
   setupBoard(bottlesData, skin = 'classic', options = {}) {
     const capacity = options.capacity || 4;
     const lockedSet = options.lockedIndices instanceof Set
       ? options.lockedIndices
       : new Set(options.lockedIndices || []);
-    if (typeof options.colorblind === 'boolean') {
-      LiquidMesh.colorblindMode = options.colorblind;
-    }
+    const colorTargetsMap = options.colorTargets instanceof Map ? options.colorTargets : new Map();
+    const skipIntro = Boolean(options.skipIntro);
 
     this.bottleCapacity = capacity;
     this.draggingBottle = null;
     this.hoveredTargetIndex = null;
     this.corkBounces = [];
     this.shimmerFlashes = [];
+    this.shakes = [];
 
     if (this.pourAnimator) {
       this.pourAnimator.cancel();
@@ -516,46 +689,59 @@ export class SceneManager {
     this.buildShelfRack(layout);
 
     for (let i = 0; i < total; i++) {
-      const bottleObj = BottleMesh.createBottle(skin, capacity);
-      const liquid = new LiquidMesh(skin, capacity);
-      bottleObj.group.add(liquid.group);
-
-      const pos = layout.positions[i];
-      bottleObj.group.position.copy(pos);
-      bottleObj.basePos = pos.clone();
-      bottleObj.targetY = pos.y;
-      bottleObj.liquid = liquid;
-      bottleObj.index = i;
-      bottleObj.isReceivingPour = false;
-
-      const shadowSize = Math.max(1.45, (bottleObj.spec?.baseRadius || 0.45) * 3.1);
-      const shadowGeo = new THREE.PlaneGeometry(shadowSize, shadowSize * 0.88);
-      const shadowMat = new THREE.MeshBasicMaterial({
-        map: this.contactShadowTexture,
-        transparent: true,
-        opacity: 0.44,
-        depthWrite: false
-      });
-      const contactShadow = new THREE.Mesh(shadowGeo, shadowMat);
-      contactShadow.rotation.x = -Math.PI / 2;
-      contactShadow.position.set(pos.x, pos.y + 0.012, pos.z);
-      contactShadow.renderOrder = 0;
-      this.scene.add(contactShadow);
-      bottleObj.contactShadow = contactShadow;
-      this.contactShadows.push(contactShadow);
-
-      liquid.update(bottlesData[i]);
-      if (bottleObj.stopper) {
-        bottleObj.stopper.visible = isBottleDataComplete(bottlesData[i], capacity);
-      }
-      if (bottleObj.lockOverlay) {
-        bottleObj.lockOverlay.visible = lockedSet.has(i);
-      }
-
-      this.scene.add(bottleObj.group);
+      const bottleObj = this.createBottleInstance(
+        i,
+        layout.positions[i],
+        bottlesData[i],
+        skin,
+        capacity,
+        lockedSet,
+        colorTargetsMap,
+        { dropIn: !skipIntro, delay: i * 0.032 }
+      );
       this.bottles.push(bottleObj);
     }
 
+    this.adjustCamera(layout, isMobile);
+  }
+
+  addExtraBottleVisual(bottlesData, skin = 'classic', options = {}) {
+    const capacity = options.capacity || this.bottleCapacity || 4;
+    const lockedSet = options.lockedIndices instanceof Set
+      ? options.lockedIndices
+      : new Set(options.lockedIndices || []);
+    const colorTargetsMap = options.colorTargets instanceof Map ? options.colorTargets : new Map();
+
+    const total = bottlesData.length;
+    const isMobile = this.container.clientWidth < 768;
+    const layout = this.computeBottleLayout(total, isMobile);
+    this.currentRows = layout.rows;
+    this.maxRowY = (layout.rows - 1) * layout.rowSpacingY;
+    this.shelfHalfWidth = (layout.maxCol * layout.spacingX + 1.45) * 0.5;
+    this.buildShelfRack(layout);
+
+    // Smoothly slide existing bottles into their updated coordinates
+    this.bottles.forEach((b, idx) => {
+      if (layout.positions[idx]) {
+        b.basePos.copy(layout.positions[idx]);
+        b.targetY = b.index === this.selectedBottleIndex
+          ? b.basePos.y + (layout.rows >= 2 ? 0.46 : 0.65)
+          : b.basePos.y;
+      }
+    });
+
+    const newIdx = total - 1;
+    const newBottle = this.createBottleInstance(
+      newIdx,
+      layout.positions[newIdx],
+      bottlesData[newIdx] || [],
+      skin,
+      capacity,
+      lockedSet,
+      colorTargetsMap,
+      { popIn: true }
+    );
+    this.bottles.push(newBottle);
     this.adjustCamera(layout, isMobile);
   }
 
@@ -630,6 +816,9 @@ export class SceneManager {
           b.group.position.y = b.targetY;
           if (b.contactShadow) {
             b.contactShadow.position.set(p.x, p.y + 0.012, p.z);
+          }
+          if (b.causticGlow) {
+            b.causticGlow.position.set(p.x, p.y + 0.016, p.z);
           }
         });
       }
@@ -738,18 +927,23 @@ export class SceneManager {
     }
   }
 
-  setSelectedBottle(index) {
+  setSelectedBottle(index, validTargetIndices = []) {
     this.clearHint();
     const prevIdx = this.selectedBottleIndex;
     this.selectedBottleIndex = index;
     const liftHeight = this.currentRows >= 2 ? 0.46 : 0.65;
+    const validSet = new Set(validTargetIndices || []);
 
     this.bottles.forEach((b) => {
       if (b.index === index) {
         b.targetY = b.basePos.y + liftHeight;
         b.halo.material.color.setHex(0x38bdf8);
-        b.halo.material.opacity = 0.52;
-        if (prevIdx !== index) b.liquid.triggerSlosh(0.16);
+        b.halo.material.opacity = 0.55;
+        if (prevIdx !== index && !this.reducedMotion) b.liquid.triggerSlosh(0.16);
+      } else if (index !== null && validSet.has(b.index)) {
+        b.targetY = b.basePos.y;
+        b.halo.material.color.setHex(0x34d399);
+        b.halo.material.opacity = 0.28;
       } else {
         b.targetY = b.basePos.y;
         b.halo.material.color.setHex(0x38bdf8);
@@ -779,25 +973,11 @@ export class SceneManager {
 
   shakeBottle(index) {
     const bottle = this.bottles[index];
-    if (!bottle) return;
+    if (!bottle || this.reducedMotion) return;
 
     bottle.liquid.triggerSlosh(0.32);
-    const origX = bottle.basePos.x;
-    const start = performance.now();
-    const duration = 260;
-
-    const anim = (t) => {
-      if (!this.bottles.includes(bottle)) return;
-      const elapsed = t - start;
-      if (elapsed < duration) {
-        const offset = Math.sin(elapsed * 0.09) * 0.13;
-        bottle.group.position.x = origX + offset;
-        requestAnimationFrame(anim);
-      } else {
-        bottle.group.position.x = origX;
-      }
-    };
-    requestAnimationFrame(anim);
+    this.shakes = this.shakes.filter((s) => s.bottle !== bottle);
+    this.shakes.push({ bottle, elapsed: 0, duration: 0.26 });
   }
 
   highlightHint(fromIdx, toIdx) {
@@ -825,9 +1005,14 @@ export class SceneManager {
     const bottle = this.bottles[index];
     if (bottle) {
       bottle.liquid.update(segments);
+      const isComplete = isBottleDataComplete(segments, this.bottleCapacity);
       if (bottle.stopper) {
-        bottle.stopper.visible = isBottleDataComplete(segments, this.bottleCapacity);
+        bottle.stopper.visible = isComplete;
       }
+      if (isComplete && bottle.colorTargetRing) {
+        bottle.colorTargetRing.visible = false;
+      }
+      this.updateBottleCaustic(bottle, segments);
     }
   }
 
@@ -838,28 +1023,87 @@ export class SceneManager {
       requestAnimationFrame(animate);
       const dt = Math.min(0.05, clock.getDelta());
       const elapsed = clock.getElapsedTime();
-      const lerpFactor = 1 - Math.exp(-14 * dt);
+      const lerpFactor = this.reducedMotion ? 1 : (1 - Math.exp(-14 * dt));
 
       const pouringDonor = this.pourAnimator ? this.pourAnimator.activeDonor : null;
 
+      // Advance unified bottle shake offsets (never fights the main lerp loop)
+      const shakeOffsets = new Map();
+      for (let i = this.shakes.length - 1; i >= 0; i--) {
+        const s = this.shakes[i];
+        s.elapsed += dt;
+        const progress = Math.min(1, s.elapsed / s.duration);
+        const decay = 1 - progress;
+        const offset = Math.sin(s.elapsed * 58) * 0.13 * decay;
+        shakeOffsets.set(s.bottle, offset);
+        if (progress >= 1) {
+          this.shakes.splice(i, 1);
+        }
+      }
+
       this.bottles.forEach((b) => {
+        if (b.popInTimer >= 0) {
+          b.popInTimer += dt;
+          const t = Math.min(1, b.popInTimer / 0.34);
+          const c1 = 1.70158;
+          const c3 = c1 + 1;
+          const scale = 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+          b.group.scale.setScalar(Math.max(0.05, scale));
+          if (t >= 1) {
+            b.group.scale.setScalar(1);
+            b.popInTimer = -1;
+          }
+        }
+
         if (b !== pouringDonor && b !== this.draggingBottle) {
-          b.group.position.x = THREE.MathUtils.lerp(b.group.position.x, b.basePos.x, lerpFactor);
-          b.group.position.y = THREE.MathUtils.lerp(b.group.position.y, b.targetY, lerpFactor);
-          b.group.position.z = THREE.MathUtils.lerp(b.group.position.z, b.basePos.z, lerpFactor);
-          b.group.rotation.z = THREE.MathUtils.lerp(b.group.rotation.z, 0, lerpFactor);
+          const shakeX = shakeOffsets.get(b) || 0;
+          if (b.introActive) {
+            if (b.introDelay > 0) {
+              b.introDelay -= dt;
+            } else {
+              b.group.position.x = THREE.MathUtils.lerp(b.group.position.x, b.basePos.x + shakeX, lerpFactor);
+              b.group.position.y = THREE.MathUtils.lerp(b.group.position.y, b.targetY, lerpFactor);
+              b.group.position.z = THREE.MathUtils.lerp(b.group.position.z, b.basePos.z, lerpFactor);
+              b.group.scale.setScalar(THREE.MathUtils.lerp(b.group.scale.x, 1, lerpFactor));
+              if (Math.abs(b.group.position.y - b.targetY) < 0.015) {
+                b.group.position.y = b.targetY;
+                b.group.scale.setScalar(1);
+                b.introActive = false;
+                if (b.liquid.currentFloatLevel > 0) b.liquid.triggerSlosh(0.11);
+              }
+            }
+          } else {
+            if (shakeX !== 0) {
+              b.group.position.x = b.basePos.x + shakeX;
+            } else {
+              b.group.position.x = THREE.MathUtils.lerp(b.group.position.x, b.basePos.x, lerpFactor);
+            }
+            b.group.position.y = THREE.MathUtils.lerp(b.group.position.y, b.targetY, lerpFactor);
+            b.group.position.z = THREE.MathUtils.lerp(b.group.position.z, b.basePos.z, lerpFactor);
+            b.group.rotation.z = THREE.MathUtils.lerp(b.group.rotation.z, 0, lerpFactor);
+          }
 
           if (b.contactShadow) {
             const liftDiv = this.currentRows >= 2 ? 0.46 : 0.65;
             const lift = Math.max(0, Math.min(1, (b.group.position.y - b.basePos.y) / liftDiv));
-            b.contactShadow.material.opacity = THREE.MathUtils.lerp(0.44, 0.24, lift);
+            b.contactShadow.position.set(b.basePos.x + shakeX, b.basePos.y + 0.012, b.basePos.z);
+            b.contactShadow.material.opacity = THREE.MathUtils.lerp(0.44, 0.22, lift);
             const s = THREE.MathUtils.lerp(1.0, 0.84, lift);
             b.contactShadow.scale.set(s, s, 1);
           }
+          if (b.causticGlow) {
+            const liftDiv = this.currentRows >= 2 ? 0.46 : 0.65;
+            const lift = Math.max(0, Math.min(1, (b.group.position.y - b.basePos.y) / liftDiv));
+            b.causticGlow.position.set(b.basePos.x + shakeX, b.basePos.y + 0.016, b.basePos.z);
+            b.causticGlow.material.opacity = (b.causticBaseOpacity || 0) * THREE.MathUtils.lerp(1.0, 0.35, lift);
+            const cs = THREE.MathUtils.lerp(1.0, 0.86, lift);
+            b.causticGlow.scale.set(cs, cs, 1);
+          }
         }
 
-        // Sloshing gravity-level liquid tilt & rising micro-bubbles
+        // Sloshing gravity-level liquid tilt, reveal transitions & rising micro-bubbles
         b.liquid.updateSloshAndTilt(dt, b.group, b.isReceivingPour);
+        b.liquid.updateRevealAnimations(dt);
         b.liquid.updateBubbles(dt, b.isReceivingPour);
 
         if (b.liquid.meniscusMesh && b.liquid.meniscusMesh.visible) {

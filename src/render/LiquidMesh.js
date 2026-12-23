@@ -1,11 +1,6 @@
-// Three.js Photorealistic Skin-Matched Liquid Layer Mesh, Sloshing Physics, Symbols & Micro-Bubbles
+// Three.js Photorealistic Skin-Matched Liquid Layer Mesh, Sloshing Physics & Micro-Bubbles
 
 import * as THREE from 'three';
-
-export const COLORBLIND_SYMBOLS = [
-  '●', '▲', '■', '◆', '★', '✚', '♥', '⬟',
-  '✦', '▼', '◎', '✕', '☀', '☾', '♪', '⚡'
-];
 
 const LIQUID_PROFILES = {
   classic: {
@@ -31,6 +26,12 @@ const LIQUID_PROFILES = {
     totalHeight: 2.36,
     radialSegments: 8,
     radii: [0.48, 0.50, 0.49, 0.48, 0.46]
+  },
+  chalice: {
+    baseY: 0.92,
+    totalHeight: 2.02,
+    radialSegments: 32,
+    radii: [0.38, 0.54, 0.59, 0.56, 0.48]
   }
 };
 
@@ -77,42 +78,8 @@ function createMysteryBadgeTexture() {
 }
 
 const MYSTERY_TEXTURE = createMysteryBadgeTexture();
-const SYMBOL_TEXTURE_CACHE = new Map();
 const SHARED_BUBBLE_GEO = new THREE.SphereGeometry(0.024, 6, 6);
 const DEFAULT_CLIP_PLANE = new THREE.Plane(new THREE.Vector3(0, -1, 0), 100);
-
-function getSymbolTexture(colorId) {
-  const idx = Math.abs(Number(colorId) || 0) % COLORBLIND_SYMBOLS.length;
-  if (SYMBOL_TEXTURE_CACHE.has(idx)) {
-    return SYMBOL_TEXTURE_CACHE.get(idx);
-  }
-  const canvas = document.createElement('canvas');
-  canvas.width = 160;
-  canvas.height = 160;
-  const ctx = canvas.getContext('2d');
-
-  // Subtle dark circular pill backing so symbol reads on bright pastels too
-  ctx.beginPath();
-  ctx.arc(80, 80, 56, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.56)';
-  ctx.fill();
-  ctx.lineWidth = 4;
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.48)';
-  ctx.stroke();
-
-  ctx.font = '800 72px "Segoe UI Symbol", "Apple Symbols", "Segoe UI", system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#ffffff';
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.7)';
-  ctx.shadowBlur = 6;
-  ctx.fillText(COLORBLIND_SYMBOLS[idx], 80, 84);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.needsUpdate = true;
-  SYMBOL_TEXTURE_CACHE.set(idx, tex);
-  return tex;
-}
 
 function getSegmentVisual(seg) {
   if (seg.isMystery && !seg.isRevealed) {
@@ -139,8 +106,6 @@ const _tmpNormal = new THREE.Vector3();
 const _tmpPoint = new THREE.Vector3();
 
 export class LiquidMesh {
-  static colorblindMode = false;
-
   constructor(skin = 'classic', capacity = 4) {
     this.skin = LIQUID_PROFILES[skin] ? skin : 'classic';
     const profile = LIQUID_PROFILES[this.skin];
@@ -163,13 +128,12 @@ export class LiquidMesh {
     this.sloshVelocity = 0;
     this.currentFloatLevel = 0;
     this.topVisibleSlot = -1;
-    this.colorblindEnabled = LiquidMesh.colorblindMode;
 
     this.layerMeshes = [];
     this.seamMeshes = [];
     this.mysteryBadges = [];
-    this.symbolBadges = [];
     this.bubbles = [];
+    this.revealAnims = [];
     this.bubbleMat = null;
     this.meniscusMesh = null;
 
@@ -193,12 +157,49 @@ export class LiquidMesh {
     this.sloshVelocity = THREE.MathUtils.clamp(this.sloshVelocity + impulse * 5.0, -4.5, 4.5);
   }
 
-  setColorblindMode(enabled) {
-    this.colorblindEnabled = Boolean(enabled);
-    for (let i = 0; i < this.maxCapacity; i++) {
-      const badge = this.symbolBadges[i];
-      if (!badge) continue;
-      badge.visible = this.colorblindEnabled && badge.userData.hasData && this.currentFloatLevel > i + 0.35;
+  triggerRevealAnimation(layerIdx, colorHex, emissiveHex, reducedMotion = false) {
+    const mesh = this.layerMeshes[layerIdx];
+    if (!mesh) return;
+    if (reducedMotion) {
+      mesh.material.color.set(colorHex);
+      mesh.material.emissive.set(emissiveHex || colorHex);
+      mesh.material.emissiveIntensity = 0.08;
+      return;
+    }
+    mesh.material.color.set('#475569');
+    mesh.material.emissive.set(colorHex);
+    mesh.material.emissiveIntensity = 0.72;
+    this.revealAnims = this.revealAnims.filter((a) => a.layerIdx !== layerIdx);
+    this.revealAnims.push({
+      layerIdx,
+      fromColor: new THREE.Color('#475569'),
+      toColor: new THREE.Color(colorHex),
+      toEmissive: new THREE.Color(emissiveHex || colorHex),
+      elapsed: 0,
+      duration: 0.38
+    });
+  }
+
+  updateRevealAnimations(dt) {
+    for (let i = this.revealAnims.length - 1; i >= 0; i--) {
+      const anim = this.revealAnims[i];
+      const mesh = this.layerMeshes[anim.layerIdx];
+      if (!mesh) {
+        this.revealAnims.splice(i, 1);
+        continue;
+      }
+      anim.elapsed += dt;
+      const t = Math.min(1, anim.elapsed / anim.duration);
+      const ease = 1 - Math.pow(1 - t, 3);
+      mesh.material.color.lerpColors(anim.fromColor, anim.toColor, ease);
+      mesh.material.emissive.lerpColors(anim.toColor, anim.toEmissive, ease);
+      mesh.material.emissiveIntensity = THREE.MathUtils.lerp(0.72, 0.08, ease);
+      if (t >= 1) {
+        mesh.material.color.copy(anim.toColor);
+        mesh.material.emissive.copy(anim.toEmissive);
+        mesh.material.emissiveIntensity = 0.08;
+        this.revealAnims.splice(i, 1);
+      }
     }
   }
 
@@ -258,25 +259,6 @@ export class LiquidMesh {
       badge.renderOrder = 6;
       this.group.add(badge);
       this.mysteryBadges.push(badge);
-
-      // Colorblind symbol badge
-      const symMat = new THREE.SpriteMaterial({
-        map: getSymbolTexture(0),
-        transparent: true,
-        depthTest: true,
-        depthWrite: false,
-        opacity: 0.95
-      });
-      const symBadge = new THREE.Sprite(symMat);
-      const symSize = this.maxCapacity === 5 ? 0.30 : 0.34;
-      symBadge.scale.set(symSize, symSize, 1);
-      symBadge.position.y = mesh.position.y;
-      symBadge.position.z = this.getRadiusAtLevel(i + 0.5) + 0.095;
-      symBadge.visible = false;
-      symBadge.renderOrder = 6;
-      symBadge.userData.hasData = false;
-      this.group.add(symBadge);
-      this.symbolBadges.push(symBadge);
     }
 
     const seamMat = new THREE.MeshBasicMaterial({
@@ -340,7 +322,6 @@ export class LiquidMesh {
     for (let i = 0; i < this.maxCapacity; i++) {
       const mesh = this.layerMeshes[i];
       const badge = this.mysteryBadges[i];
-      const symBadge = this.symbolBadges[i];
 
       let visual = null;
       if (i < baseSegments.length) {
@@ -372,22 +353,11 @@ export class LiquidMesh {
         badge.position.y = this.baseY + (i + Math.min(0.5, frac * 0.5)) * this.layerHeight;
         badge.position.z = this.getRadiusAtLevel(i + 0.5) + 0.10;
 
-        const hasSymbol = !visual.isMystery;
-        symBadge.userData.hasData = hasSymbol;
-        if (hasSymbol) {
-          symBadge.material.map = getSymbolTexture(visual.colorId);
-          symBadge.position.y = this.baseY + (i + Math.min(0.5, frac * 0.5)) * this.layerHeight;
-          symBadge.position.z = this.getRadiusAtLevel(i + 0.5) + 0.095;
-        }
-        symBadge.visible = this.colorblindEnabled && hasSymbol && frac > 0.35;
-
         slotVisuals[i] = visual;
       } else {
         mesh.visible = false;
         mesh.userData.baseFrac = 0;
         badge.visible = false;
-        symBadge.visible = false;
-        symBadge.userData.hasData = false;
         slotVisuals[i] = null;
       }
     }
@@ -553,9 +523,6 @@ export class LiquidMesh {
       mesh.material.dispose();
     });
     this.mysteryBadges.forEach((badge) => {
-      badge.material.dispose();
-    });
-    this.symbolBadges.forEach((badge) => {
       badge.material.dispose();
     });
     if (this.seamMeshes.length > 0) {

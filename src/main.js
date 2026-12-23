@@ -27,10 +27,10 @@ class AquaSortGame {
         onAddExtraBottle: () => this.handleAddExtraBottle(),
         onHint: () => this.handleHint(),
         onBgChange: () => this.cycleBackground(),
-        onToggleColorblind: () => this.toggleColorblindMode(),
         onSkinChange: (skin) => this.handleSkinChange(skin),
         onThemeChange: (theme) => this.handleThemeChange(theme),
         onAutoSolve: () => this.handleAutoSolve(),
+        onQuickFinish: () => this.handleAutoSolve(),
         onSkipLevel: () => this.handleSkipLevel(),
         onStartDaily: () => this.startDailyChallenge(),
         onStartBlitz: () => this.startBlitzMode(),
@@ -42,6 +42,8 @@ class AquaSortGame {
     this.isAutoSolving = false;
     this.autoSolveRunId = 0;
     this.autoSolveTimer = null;
+    this.pendingSkinChange = null;
+    this.wasDeadlocked = false;
 
     // Input queue during active pour (up to 2 taps)
     this.queuedClicks = [];
@@ -69,12 +71,37 @@ class AquaSortGame {
     this.loadLevel(startLevel);
   }
 
-  getBoardOptions() {
+  getBoardOptions(extra = {}) {
     return {
       capacity: this.gameState.bottleCapacity,
       lockedIndices: this.gameState.lockedBottles,
-      colorblind: this.gameState.colorblindMode
+      colorTargets: this.gameState.bottleColorTargets,
+      ...extra
     };
+  }
+
+  hasOpenModal() {
+    return Boolean(document.querySelector('dialog[open]'));
+  }
+
+  syncAssistUI(notifyDeadlock = false) {
+    if (this.gameState.isLevelWon || this.gameState.isPouring) {
+      this.uiManager.setQuickFinishVisible(false);
+      this.uiManager.setDeadlockState(false);
+      this.wasDeadlocked = false;
+      return;
+    }
+
+    const canFinish = this.gameState.isTriviallyFinishable() && !this.isAutoSolving;
+    this.uiManager.setQuickFinishVisible(canFinish);
+
+    const hasMove = this.gameState.hasAnyLegalMove();
+    const isDeadlocked = !hasMove && !this.isAutoSolving;
+    this.uiManager.setDeadlockState(isDeadlocked);
+    if (notifyDeadlock && isDeadlocked && !this.wasDeadlocked) {
+      this.uiManager.showToast('No legal moves left — try Undo or +1 Bottle!', 2800);
+    }
+    this.wasDeadlocked = isDeadlocked;
   }
 
   stopBlitzTimer() {
@@ -94,14 +121,21 @@ class AquaSortGame {
         this.stopBlitzTimer();
         return;
       }
+      // Pause Blitz clock cleanly while any dialog/modal is open
+      if (this.hasOpenModal()) return;
+
       this.blitzTimeLeft -= 1;
       this.uiManager.setBlitzTimer(this.blitzTimeLeft);
       if (this.blitzTimeLeft <= 0) {
         this.stopBlitzTimer();
         this.blitzGameOver = true;
         this.cancelAutoSolve();
+        this.sceneManager.pourAnimator.cancel();
+        this.gameState.isPouring = false;
         this.queuedClicks = [];
         this.gameState.isLevelWon = true;
+        this.uiManager.setQuickFinishVisible(false);
+        this.uiManager.setDeadlockState(false);
         this.uiManager.showBlitzSummary(this.gameState.blitzScore, this.gameState.blitzBestScore);
       }
     }, 1000);
@@ -158,17 +192,20 @@ class AquaSortGame {
     this.cancelAutoSolve();
     this.stopBlitzTimer();
     this.queuedClicks = [];
+    this.pendingSkinChange = null;
     this.resetCombo();
     this.gameState.startLevel(levelNum);
     this.applyRandomBackground();
     this.sceneManager.setupBoard(this.gameState.bottles, this.gameState.selectedSkin, this.getBoardOptions());
     this.uiManager.updateHUD();
+    this.syncAssistUI(false);
   }
 
   startDailyChallenge() {
     this.cancelAutoSolve();
     this.stopBlitzTimer();
     this.queuedClicks = [];
+    this.pendingSkinChange = null;
     this.resetCombo();
     const today = new Date();
     const dateKey = `${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, '0')}${String(today.getDate()).padStart(2, '0')}`;
@@ -176,17 +213,20 @@ class AquaSortGame {
     this.applyRandomBackground();
     this.sceneManager.setupBoard(this.gameState.bottles, this.gameState.selectedSkin, this.getBoardOptions());
     this.uiManager.updateHUD();
+    this.syncAssistUI(false);
   }
 
   startBlitzMode() {
     this.cancelAutoSolve();
     this.queuedClicks = [];
+    this.pendingSkinChange = null;
     this.resetCombo();
     this.blitzTimeLeft = 90;
     this.gameState.startChallengeMode('blitz', 0);
     this.applyRandomBackground();
     this.sceneManager.setupBoard(this.gameState.bottles, this.gameState.selectedSkin, this.getBoardOptions());
     this.startBlitzClock();
+    this.syncAssistUI(false);
     this.uiManager.showToast('⚡ Blitz started! +15s per solved board!');
   }
 
@@ -194,15 +234,22 @@ class AquaSortGame {
     this.cancelAutoSolve();
     this.stopBlitzTimer();
     this.queuedClicks = [];
+    this.pendingSkinChange = null;
     this.resetCombo();
     this.gameState.startChallengeMode(mode, stage);
     this.applyRandomBackground();
     this.sceneManager.setupBoard(this.gameState.bottles, this.gameState.selectedSkin, this.getBoardOptions());
     this.uiManager.updateHUD();
+    this.syncAssistUI(false);
     if (mode === 'locked') {
       this.uiManager.showToast('🔒 Complete any 1 color to unlock the sealed bottle!');
     } else if (mode === 'tall') {
       this.uiManager.showToast('🧪 5-Layer Tall Carafes active!');
+    } else if (mode === 'colortarget') {
+      const target = [...this.gameState.bottleColorTargets.values()][0];
+      this.uiManager.showToast(target
+        ? `🎯 The ringed bottle only accepts ${target.name}!`
+        : '🎯 Match the color-ringed bottle!');
     }
   }
 
@@ -211,7 +258,7 @@ class AquaSortGame {
       this.loadLevel(this.gameState.currentLevel);
     } else if (this.gameState.gameMode === 'daily') {
       this.loadLevel(this.gameState.currentLevel);
-    } else if (this.gameState.gameMode === 'tall' || this.gameState.gameMode === 'locked') {
+    } else if (['tall', 'locked', 'colortarget'].includes(this.gameState.gameMode)) {
       this.startSpecialChallenge(this.gameState.gameMode, this.gameState.challengeStage + 1);
     } else {
       const nextLvl = Math.min(1000, this.gameState.currentLevel + 1);
@@ -222,6 +269,7 @@ class AquaSortGame {
   restartLevel() {
     this.cancelAutoSolve();
     this.queuedClicks = [];
+    this.pendingSkinChange = null;
     this.resetCombo();
     if (this.gameState.gameMode === 'blitz' && this.blitzGameOver) {
       this.startBlitzMode();
@@ -230,6 +278,7 @@ class AquaSortGame {
     this.gameState.restartCurrentLevel();
     this.sceneManager.setupBoard(this.gameState.bottles, this.gameState.selectedSkin, this.getBoardOptions());
     this.uiManager.updateHUD();
+    this.syncAssistUI(false);
   }
 
   cycleBackground() {
@@ -240,19 +289,14 @@ class AquaSortGame {
     this.sceneManager.applyStudioEnvironment(theme);
   }
 
-  toggleColorblindMode() {
-    this.gameState.colorblindMode = !this.gameState.colorblindMode;
-    this.gameState.saveProgress();
-    this.sceneManager.setColorblindMode(this.gameState.colorblindMode);
-    this.uiManager.syncColorblindButton();
-    this.sound.playSelect();
-    this.haptic.tap();
-    this.uiManager.showToast(this.gameState.colorblindMode ? '◈ Colorblind symbols ON' : '◈ Colorblind symbols OFF', 1800);
-  }
-
   handleSkinChange(skin) {
-    if (this.gameState.isPouring) return;
-    this.sceneManager.setupBoard(this.gameState.bottles, skin, this.getBoardOptions());
+    if (this.gameState.isPouring) {
+      this.pendingSkinChange = skin;
+      this.uiManager.showToast('Bottle skin will update after pour finishes!', 1600);
+      return;
+    }
+    this.pendingSkinChange = null;
+    this.sceneManager.setupBoard(this.gameState.bottles, skin, this.getBoardOptions({ skipIntro: true }));
   }
 
   handleThemeChange(theme) {
@@ -260,6 +304,7 @@ class AquaSortGame {
     this.gameState.bottles.forEach((bottle, idx) => {
       this.sceneManager.updateBottleLiquid(idx, bottle);
     });
+    this.sceneManager.updateColorTargets(this.gameState.bottleColorTargets);
   }
 
   setupPointerEvents() {
@@ -361,7 +406,7 @@ class AquaSortGame {
     document.addEventListener('keydown', (e) => {
       if (e.target && ['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
 
-      const victoryOpen = this.uiManager.modalVictory.classList.contains('open');
+      const victoryOpen = this.uiManager.modalVictory.open;
       if (victoryOpen && (e.key === 'Enter' || e.key === ' ')) {
         e.preventDefault();
         this.uiManager.closeModal(this.uiManager.modalVictory);
@@ -369,7 +414,7 @@ class AquaSortGame {
         return;
       }
 
-      if (document.querySelector('.modal-overlay.open')) return;
+      if (this.hasOpenModal()) return;
 
       const key = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && key === 'z') {
@@ -385,8 +430,6 @@ class AquaSortGame {
         this.restartLevel();
       } else if (key === 'b') {
         this.cycleBackground();
-      } else if (key === 'c') {
-        this.toggleColorblindMode();
       } else if (key === 'm') {
         const active = this.sound.toggleSound();
         this.uiManager.elBtnSound.textContent = active ? '🔊' : '🔇';
@@ -418,14 +461,14 @@ class AquaSortGame {
     } else if (res.action === 'select') {
       this.sound.playSelect();
       this.haptic.tap();
-      this.sceneManager.setSelectedBottle(res.index);
+      this.sceneManager.setSelectedBottle(res.index, this.gameState.getValidTargets(res.index));
     } else if (res.action === 'deselect') {
       this.sound.playSelect();
       this.sceneManager.setSelectedBottle(null);
     } else if (res.action === 'switch_select') {
       this.sound.playSelect();
       this.haptic.tap();
-      this.sceneManager.setSelectedBottle(res.to);
+      this.sceneManager.setSelectedBottle(res.to, this.gameState.getValidTargets(res.to));
     } else if (res.action === 'invalid') {
       this.sceneManager.setSelectedBottle(null);
       this.sound.playError();
@@ -435,6 +478,8 @@ class AquaSortGame {
         this.uiManager.showToast('Bottle is already full!', 1600);
       } else if (res.reason === 'mismatch') {
         this.uiManager.showToast('Top colors do not match!', 1600);
+      } else if (res.reason === 'color_target' && res.targetColor) {
+        this.uiManager.showToast(`🎯 This bottle only accepts ${res.targetColor.name}!`, 2000);
       }
     } else if (res.action === 'pour') {
       this.executePourAnimation(res);
@@ -508,8 +553,17 @@ class AquaSortGame {
         }
 
         if (result.mysteryRevealedIndex !== -1) {
+          const revealedSeg = this.gameState.bottles[fromIdx][result.mysteryRevealedIndex];
           this.sound.playReveal();
           this.haptic.reveal();
+          if (revealedSeg) {
+            this.sceneManager.celebrateMysteryReveal(
+              fromIdx,
+              result.mysteryRevealedIndex,
+              revealedSeg.hex,
+              revealedSeg.emissive
+            );
+          }
         }
 
         if (result.isTargetComplete) {
@@ -526,7 +580,13 @@ class AquaSortGame {
         }
 
         this.gameState.isPouring = false;
+        if (this.pendingSkinChange) {
+          const deferredSkin = this.pendingSkinChange;
+          this.pendingSkinChange = null;
+          this.sceneManager.setupBoard(this.gameState.bottles, deferredSkin, this.getBoardOptions({ skipIntro: true }));
+        }
         this.uiManager.updateHUD();
+        this.syncAssistUI(!result.isLevelWon);
 
         if (result.isLevelWon) {
           this.queuedClicks = [];
@@ -577,6 +637,7 @@ class AquaSortGame {
       }
       this.sceneManager.setSelectedBottle(null);
       this.uiManager.updateHUD();
+      this.syncAssistUI(false);
     }
   }
 
@@ -590,8 +651,9 @@ class AquaSortGame {
     if (added) {
       this.sound.playSelect();
       this.haptic.tap();
-      this.sceneManager.setupBoard(this.gameState.bottles, this.gameState.selectedSkin, this.getBoardOptions());
+      this.sceneManager.addExtraBottleVisual(this.gameState.bottles, this.gameState.selectedSkin, this.getBoardOptions());
       this.uiManager.updateHUD();
+      this.syncAssistUI(false);
     }
   }
 
@@ -601,8 +663,9 @@ class AquaSortGame {
     const path = LevelGenerator.solve(
       this.gameState.bottles,
       this.gameState.bottleCapacity,
-      8000,
-      this.gameState.lockedBottles
+      12000,
+      this.gameState.lockedBottles,
+      this.gameState.bottleColorTargets
     );
     if (path && path.length > 0) {
       const nextMove = path[0];
@@ -623,8 +686,9 @@ class AquaSortGame {
     const path = LevelGenerator.solve(
       this.gameState.bottles,
       this.gameState.bottleCapacity,
-      8000,
-      this.gameState.lockedBottles
+      12000,
+      this.gameState.lockedBottles,
+      this.gameState.bottleColorTargets
     );
     if (!path || path.length === 0) {
       this.sound.playError();
@@ -635,11 +699,15 @@ class AquaSortGame {
     this.cancelAutoSolve();
     const runId = this.autoSolveRunId;
     this.isAutoSolving = true;
+    this.uiManager.setQuickFinishVisible(false);
     let stepIndex = 0;
 
     const executeNextStep = () => {
       if (runId !== this.autoSolveRunId || stepIndex >= path.length || this.gameState.isLevelWon) {
-        if (runId === this.autoSolveRunId) this.isAutoSolving = false;
+        if (runId === this.autoSolveRunId) {
+          this.isAutoSolving = false;
+          this.syncAssistUI(false);
+        }
         return;
       }
 

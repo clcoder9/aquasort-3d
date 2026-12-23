@@ -23,23 +23,23 @@ export class GameState {
     this.totalStars = 0;
 
     // Daily Challenge & Special Modes
-    this.gameMode = 'campaign'; // 'campaign' | 'daily' | 'blitz' | 'tall' | 'locked'
+    this.gameMode = 'campaign'; // 'campaign' | 'daily' | 'blitz' | 'tall' | 'locked' | 'colortarget'
     this.dailyDate = null;
     this.dailyCompleted = false;
     this.dailyStreak = 0;
     this.dailyBonusStars = 0;
     this.lastDailyDate = null;
     this.lastDailyBonusEarned = false;
+    this.lastMoveWasNewBest = false;
 
     this.blitzScore = 0;
     this.blitzStage = 0;
     this.blitzBestScore = 0;
     this.challengeStage = 0;
-    this.colorblindMode = false;
 
     // Customization & Unlocks
-    this.selectedSkin = 'classic'; // 'classic', 'flask', 'potion', 'decanter'
-    this.selectedTheme = 'vibrant'; // 'vibrant', 'neon', 'pastel'
+    this.selectedSkin = 'classic'; // 'classic', 'flask', 'potion', 'decanter', 'chalice'
+    this.selectedTheme = 'vibrant'; // 'vibrant', 'apothecary', 'pastel', 'oceanic'
     this.unlockedSkins = ['classic'];
     this.unlockedThemes = ['vibrant'];
 
@@ -50,6 +50,8 @@ export class GameState {
     this.bottleCapacity = 4;
     this.lockedBottles = new Set();
     this.initialLockedBottles = [];
+    this.bottleColorTargets = new Map();
+    this.initialColorTargets = {};
     this.parMoves = 10;
     this.movesCount = 0;
     this.undoStack = [];
@@ -72,14 +74,15 @@ export class GameState {
         this.levelStars = data.levelStars || {};
         this.levelMoves = data.levelMoves || {};
         this.selectedSkin = data.selectedSkin || 'classic';
-        this.selectedTheme = data.selectedTheme || 'vibrant';
+        const rawTheme = data.selectedTheme || 'vibrant';
+        this.selectedTheme = rawTheme === 'neon' ? 'apothecary' : rawTheme;
         this.unlockedSkins = data.unlockedSkins || ['classic'];
-        this.unlockedThemes = data.unlockedThemes || ['vibrant'];
+        const rawThemes = Array.isArray(data.unlockedThemes) ? data.unlockedThemes : ['vibrant'];
+        this.unlockedThemes = [...new Set(rawThemes.map((t) => (t === 'neon' ? 'apothecary' : t)))];
         this.dailyStreak = data.dailyStreak || 0;
         this.dailyBonusStars = data.dailyBonusStars || 0;
         this.lastDailyDate = data.lastDailyDate || null;
         this.blitzBestScore = data.blitzBestScore || 0;
-        this.colorblindMode = Boolean(data.colorblindMode);
         this.calculateTotalStars();
       }
     } catch (e) {
@@ -102,8 +105,7 @@ export class GameState {
         dailyStreak: this.dailyStreak,
         dailyBonusStars: this.dailyBonusStars,
         lastDailyDate: this.lastDailyDate,
-        blitzBestScore: this.blitzBestScore,
-        colorblindMode: this.colorblindMode
+        blitzBestScore: this.blitzBestScore
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     } catch (e) {
@@ -121,10 +123,11 @@ export class GameState {
   }
 
   checkUnlockables() {
-    // Bottle skin unlocks by total stars:
+    // Bottle skin unlocks by total stars or mode mastery:
     // Flask: 15 stars
     // Potion: 45 stars
     // Decanter: 90 stars
+    // Royal Chalice: Blitz best >= 3 OR 120 stars
     if (this.totalStars >= 15 && !this.unlockedSkins.includes('flask')) {
       this.unlockedSkins.push('flask');
     }
@@ -134,15 +137,33 @@ export class GameState {
     if (this.totalStars >= 90 && !this.unlockedSkins.includes('decanter')) {
       this.unlockedSkins.push('decanter');
     }
+    if ((this.blitzBestScore >= 3 || this.totalStars >= 120) && !this.unlockedSkins.includes('chalice')) {
+      this.unlockedSkins.push('chalice');
+    }
 
     // Liquid theme unlocks:
-    // Neon: 25 stars
-    // Pastel: 60 stars
-    if (this.totalStars >= 25 && !this.unlockedThemes.includes('neon')) {
-      this.unlockedThemes.push('neon');
+    // Vintage Apothecary: 25 stars
+    // Pastel Dreams: 60 stars
+    // Abyssal Reef (oceanic): Daily streak >= 3 OR 95 stars
+    if (this.totalStars >= 25 && !this.unlockedThemes.includes('apothecary')) {
+      this.unlockedThemes.push('apothecary');
     }
     if (this.totalStars >= 60 && !this.unlockedThemes.includes('pastel')) {
       this.unlockedThemes.push('pastel');
+    }
+    if ((this.dailyStreak >= 3 || this.totalStars >= 95) && !this.unlockedThemes.includes('oceanic')) {
+      this.unlockedThemes.push('oceanic');
+    }
+  }
+
+  _loadColorTargets(colorTargetsObj) {
+    this.initialColorTargets = JSON.parse(JSON.stringify(colorTargetsObj || {}));
+    this.bottleColorTargets = new Map();
+    for (const [k, entry] of Object.entries(this.initialColorTargets)) {
+      const idx = parseInt(k, 10);
+      if (Number.isFinite(idx) && entry) {
+        this.bottleColorTargets.set(idx, { ...entry });
+      }
     }
   }
 
@@ -157,6 +178,7 @@ export class GameState {
     this.bottleCapacity = generated.capacity || 4;
     this.initialLockedBottles = [...(generated.lockedBottles || [])];
     this.lockedBottles = new Set(this.initialLockedBottles);
+    this._loadColorTargets(generated.colorTargets);
     this.parMoves = generated.parMoves;
     this.movesCount = 0;
     this.undoStack = [];
@@ -164,6 +186,7 @@ export class GameState {
     this.selectedBottleIndex = null;
     this.isPouring = false;
     this.isLevelWon = false;
+    this.lastMoveWasNewBest = false;
 
     return generated;
   }
@@ -180,6 +203,7 @@ export class GameState {
     this.bottleCapacity = generated.capacity || 4;
     this.initialLockedBottles = [...(generated.lockedBottles || [])];
     this.lockedBottles = new Set(this.initialLockedBottles);
+    this._loadColorTargets(generated.colorTargets);
     this.parMoves = generated.parMoves;
     this.movesCount = 0;
     this.undoStack = [];
@@ -187,12 +211,13 @@ export class GameState {
     this.selectedBottleIndex = null;
     this.isPouring = false;
     this.isLevelWon = false;
+    this.lastMoveWasNewBest = false;
 
     return generated;
   }
 
   startChallengeMode(mode, stage = 0) {
-    this.gameMode = mode; // 'blitz' | 'tall' | 'locked'
+    this.gameMode = mode; // 'blitz' | 'tall' | 'locked' | 'colortarget'
     this.isDailyMode = false;
     if (mode === 'blitz') {
       this.blitzStage = stage;
@@ -207,6 +232,7 @@ export class GameState {
     this.bottleCapacity = generated.capacity || 4;
     this.initialLockedBottles = [...(generated.lockedBottles || [])];
     this.lockedBottles = new Set(this.initialLockedBottles);
+    this._loadColorTargets(generated.colorTargets);
     this.parMoves = generated.parMoves;
     this.movesCount = 0;
     this.undoStack = [];
@@ -214,6 +240,7 @@ export class GameState {
     this.selectedBottleIndex = null;
     this.isPouring = false;
     this.isLevelWon = false;
+    this.lastMoveWasNewBest = false;
 
     return generated;
   }
@@ -240,6 +267,21 @@ export class GameState {
     this.bottles.forEach(remapBottle);
     this.initialBottles.forEach(remapBottle);
     this.undoStack.forEach((move) => remapBottle(move.segments));
+
+    this.bottleColorTargets.forEach((target) => {
+      const entry = byId.get(target.colorId);
+      if (entry) {
+        target.name = entry.name;
+        target.hex = entry.hex;
+      }
+    });
+    Object.values(this.initialColorTargets).forEach((target) => {
+      const entry = byId.get(target.colorId);
+      if (entry) {
+        target.name = entry.name;
+        target.hex = entry.hex;
+      }
+    });
   }
 
   isBottleComplete(bottle) {
@@ -255,12 +297,14 @@ export class GameState {
   restartCurrentLevel() {
     this.bottles = JSON.parse(JSON.stringify(this.initialBottles));
     this.lockedBottles = new Set(this.initialLockedBottles);
+    this._loadColorTargets(this.initialColorTargets);
     this.movesCount = 0;
     this.undoStack = [];
     this.extraBottlesUsed = 0;
     this.selectedBottleIndex = null;
     this.isPouring = false;
     this.isLevelWon = false;
+    this.lastMoveWasNewBest = false;
   }
 
   canPour(fromIdx, toIdx) {
@@ -271,8 +315,46 @@ export class GameState {
     if (!fromBottle || !toBottle || fromBottle.length === 0) return false;
     if (this.isBottleComplete(fromBottle)) return false;
     if (toBottle.length >= this.bottleCapacity) return false;
+    const topColor = fromBottle[fromBottle.length - 1].colorId;
+    if (this.bottleColorTargets.has(toIdx) && topColor !== this.bottleColorTargets.get(toIdx).colorId) {
+      return false;
+    }
     if (toBottle.length === 0) return true;
-    return toBottle[toBottle.length - 1].colorId === fromBottle[fromBottle.length - 1].colorId;
+    return toBottle[toBottle.length - 1].colorId === topColor;
+  }
+
+  getValidTargets(fromIdx) {
+    const targets = [];
+    for (let j = 0; j < this.bottles.length; j++) {
+      if (this.canPour(fromIdx, j)) targets.push(j);
+    }
+    return targets;
+  }
+
+  hasAnyLegalMove() {
+    for (let i = 0; i < this.bottles.length; i++) {
+      for (let j = 0; j < this.bottles.length; j++) {
+        if (this.canPour(i, j)) return true;
+      }
+    }
+    return false;
+  }
+
+  isTriviallyFinishable() {
+    if (this.isLevelWon || this.isPouring || this.lockedBottles.size > 0) return false;
+    let hasPartialBottle = false;
+    for (const bottle of this.bottles) {
+      if (bottle.length === 0) continue;
+      const color = bottle[0].colorId;
+      for (let i = 0; i < bottle.length; i++) {
+        if (bottle[i].isMystery && !bottle[i].isRevealed) return false;
+        if (bottle[i].colorId !== color) return false;
+      }
+      if (bottle.length < this.bottleCapacity) {
+        hasPartialBottle = true;
+      }
+    }
+    return hasPartialBottle;
   }
 
   /**
@@ -311,6 +393,12 @@ export class GameState {
     }
 
     const topUnit = fromBottle[fromBottle.length - 1];
+    const colorTarget = this.bottleColorTargets.get(toIdx);
+    if (colorTarget && colorTarget.colorId !== topUnit.colorId) {
+      this.selectedBottleIndex = null;
+      return { action: 'invalid', target: toIdx, reason: 'color_target', targetColor: colorTarget };
+    }
+
     const canPourNow = toBottle.length === 0 || toBottle[toBottle.length - 1].colorId === topUnit.colorId;
 
     if (!canPourNow) {
@@ -450,11 +538,7 @@ export class GameState {
   checkWinCondition() {
     for (const bottle of this.bottles) {
       if (bottle.length === 0) continue;
-      if (bottle.length !== this.bottleCapacity) return false;
-      const firstColor = bottle[0].colorId;
-      for (let i = 1; i < bottle.length; i++) {
-        if (bottle[i].colorId !== firstColor) return false;
-      }
+      if (!this.isBottleComplete(bottle)) return false;
     }
     return true;
   }
@@ -480,6 +564,7 @@ export class GameState {
 
   recordVictory() {
     const stars = this.calculateStars();
+    this.lastMoveWasNewBest = false;
 
     if (this.gameMode === 'blitz') {
       this.blitzScore++;
@@ -506,8 +591,11 @@ export class GameState {
         this.levelStars[this.currentLevel] = stars;
       }
 
-      const prevMoves = this.levelMoves[this.currentLevel] || 9999;
-      if (this.movesCount < prevMoves) {
+      const prevMoves = this.levelMoves[this.currentLevel];
+      if (prevMoves !== undefined && this.movesCount < prevMoves) {
+        this.lastMoveWasNewBest = true;
+        this.levelMoves[this.currentLevel] = this.movesCount;
+      } else if (prevMoves === undefined) {
         this.levelMoves[this.currentLevel] = this.movesCount;
       }
 
