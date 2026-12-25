@@ -23,6 +23,10 @@ const _prevNorm = new THREE.Vector3();
 const _upFallback = new THREE.Vector3(0, 0, 1);
 const _altFallback = new THREE.Vector3(1, 0, 0);
 const _whiteColor = new THREE.Color(0xffffff);
+const _tmpDonorBase = new THREE.Vector3();
+const _tmpRotatedLip = new THREE.Vector3();
+const _dropDummy = new THREE.Object3D();
+const DROPLET_COUNT = 10;
 
 function smoothstep(t) {
   return t * t * (3 - 2 * t);
@@ -55,16 +59,25 @@ export class PourAnimator {
     this.scene = scene;
     this.streamMesh = null;
     this.streamGeo = null;
+    this.streamUniforms = { uFlowTime: { value: 0 } };
     this.splashRingMesh = null;
-    this.splashDroplets = [];
+    this.dropletInstanced = null;
+    this.dropletMeta = [];
     this.dropletMat = null;
     this.reducedMotion = false;
     this.shelfRows = 1;
     this.maxRowY = 0;
     this.shelfFrontZ = 0;
-    this.activeAnimId = null;
+    this.activePour = null;
     this.activeDonor = null;
     this.activeReceiver = null;
+    this._donorStartPos = new THREE.Vector3();
+    this._donorHomePos = new THREE.Vector3();
+    this._receiverPos = new THREE.Vector3();
+    this._lipLocal = new THREE.Vector3();
+    this._targetLipWorld = new THREE.Vector3();
+    this._startPourBase = new THREE.Vector3();
+    this._endPourBase = new THREE.Vector3();
     this.initStreamMesh();
   }
 
@@ -82,7 +95,18 @@ export class PourAnimator {
     const vertexCount = (TUBULAR_SEGMENTS + 1) * (RADIAL_SEGMENTS + 1);
     const positions = new Float32Array(vertexCount * 3);
     const normals = new Float32Array(vertexCount * 3);
+    const uvs = new Float32Array(vertexCount * 2);
     const indices = [];
+
+    for (let i = 0; i <= TUBULAR_SEGMENTS; i++) {
+      const u = i / TUBULAR_SEGMENTS;
+      for (let j = 0; j <= RADIAL_SEGMENTS; j++) {
+        const v = j / RADIAL_SEGMENTS;
+        const uvIdx = (i * (RADIAL_SEGMENTS + 1) + j) * 2;
+        uvs[uvIdx] = u;
+        uvs[uvIdx + 1] = v;
+      }
+    }
 
     // Outward CCW winding matching right-handed (_tan, _norm, _binorm) frame:
     // (d - a) x (b - a) = +normal so front faces face camera & lights cleanly
@@ -99,19 +123,54 @@ export class PourAnimator {
     this.streamGeo = new THREE.BufferGeometry();
     this.streamGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     this.streamGeo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    this.streamGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     this.streamGeo.setIndex(indices);
 
     const mat = new THREE.MeshPhysicalMaterial({
       color: 0x3b82f6,
       emissive: 0x1d4ed8,
       emissiveIntensity: 0.22,
-      roughness: 0.12,
+      roughness: 0.10,
       metalness: 0.04,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.05,
+      clearcoatRoughness: 0.04,
       transparent: true,
       opacity: 0.96
     });
+    const streamUniforms = this.streamUniforms;
+    mat.customProgramCacheKey = () => 'aquasort-stream-v1';
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uFlowTime = streamUniforms.uFlowTime;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>\nvarying vec2 vStreamUv;`
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>\nvStreamUv = uv;`
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>\nuniform float uFlowTime;\nvarying vec2 vStreamUv;`
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          /* glsl */ `
+          {
+            // Scrolling glossy flow streaks & micro-foam highlights along the stream
+            float streak1 = sin(vStreamUv.x * 22.0 - uFlowTime * 14.0 + vStreamUv.y * 6.28318);
+            float streak2 = sin(vStreamUv.x * 38.0 - uFlowTime * 21.0 - vStreamUv.y * 12.56636);
+            float highlight = smoothstep(0.55, 0.98, streak1) * 0.26 + smoothstep(0.68, 0.99, streak2) * 0.18;
+            float tipFoam = smoothstep(0.76, 1.0, vStreamUv.x) * 0.28;
+            vec3 sViewDir = normalize(vViewPosition);
+            float sFresnel = pow(1.0 - clamp(abs(dot(normalize(normal), sViewDir)), 0.0, 1.0), 2.0);
+            outgoingLight += mix(diffuseColor.rgb, vec3(1.0), 0.72) * (highlight + tipFoam + sFresnel * 0.20);
+          }
+          #include <opaque_fragment>`
+        );
+    };
     this.streamMesh = new THREE.Mesh(this.streamGeo, mat);
     this.streamMesh.frustumCulled = false;
     this.streamMesh.visible = false;
@@ -132,25 +191,35 @@ export class PourAnimator {
     this.splashRingMesh.renderOrder = 5;
     this.scene.add(this.splashRingMesh);
 
-    // Reusable pool of glossy splash droplets hopping on surface impact
-    const dropGeo = new THREE.SphereGeometry(0.036, 8, 8);
-    this.dropletMat = new THREE.MeshBasicMaterial({
+    // Single InstancedMesh pool of 10 glossy splash droplets hopping inside the receiving neck
+    const dropGeo = new THREE.SphereGeometry(0.032, 8, 8);
+    this.dropletMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.22,
+      roughness: 0.08,
+      metalness: 0.12,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.92,
       depthWrite: false
     });
-    for (let i = 0; i < 6; i++) {
-      const drop = new THREE.Mesh(dropGeo, this.dropletMat);
-      drop.visible = false;
-      drop.renderOrder = 6;
-      drop.userData = {
-        angle: (i / 6) * Math.PI * 2 + 0.35,
-        phaseOffset: i * 0.167,
-        speed: 2.3 + (i % 3) * 0.35
-      };
-      this.scene.add(drop);
-      this.splashDroplets.push(drop);
+    this.dropletInstanced = new THREE.InstancedMesh(dropGeo, this.dropletMat, DROPLET_COUNT);
+    this.dropletInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.dropletInstanced.frustumCulled = false;
+    this.dropletInstanced.visible = false;
+    this.dropletInstanced.renderOrder = 6;
+    this.dropletInstanced.count = DROPLET_COUNT;
+    this.scene.add(this.dropletInstanced);
+
+    this.dropletMeta = [];
+    for (let i = 0; i < DROPLET_COUNT; i++) {
+      this.dropletMeta.push({
+        angle: (i / DROPLET_COUNT) * Math.PI * 2 + (i % 2) * 0.28,
+        phaseOffset: i / DROPLET_COUNT,
+        speed: 2.0 + (i % 4) * 0.34,
+        maxRadius: 0.20 + (i % 3) * 0.055,
+        peakHeight: 0.18 + (i % 3) * 0.06
+      });
     }
   }
 
@@ -159,6 +228,7 @@ export class PourAnimator {
     this.streamMesh.visible = true;
     this.streamMesh.material.color.set(colorHex);
     this.streamMesh.material.emissive.set(emissiveHex || colorHex);
+    this.streamUniforms.uFlowTime.value = this.reducedMotion ? 0 : elapsedMs * 0.001;
 
     // Plunge stream slightly beneath the rising meniscus so there is never an air gap
     _streamEnd.set(surfacePoint.x, surfacePoint.y - 0.04, surfacePoint.z);
@@ -249,23 +319,29 @@ export class PourAnimator {
       this.splashRingMesh.material.opacity = 0.55 - pulse * 0.30;
     }
 
-    if (this.dropletMat && !this.reducedMotion) {
+    if (this.dropletInstanced && this.dropletMat && !this.reducedMotion) {
       this.dropletMat.color.set(colorHex).lerp(_whiteColor, 0.25);
+      this.dropletMat.emissive.set(emissiveHex || colorHex);
       const sec = elapsedMs * 0.001;
-      for (let i = 0; i < this.splashDroplets.length; i++) {
-        const drop = this.splashDroplets[i];
-        const cycle = (sec * drop.userData.speed + drop.userData.phaseOffset) % 1;
-        const radialDist = Math.min(0.32, 0.05 + cycle * 0.27);
-        const arcHeight = Math.sin(cycle * Math.PI) * 0.26;
-        const s = Math.max(0.2, 1 - cycle * 0.72);
-        drop.visible = true;
-        drop.position.set(
-          surfacePoint.x + Math.cos(drop.userData.angle + sec * 0.9) * radialDist,
-          surfacePoint.y + 0.03 + arcHeight,
-          surfacePoint.z + Math.sin(drop.userData.angle + sec * 0.9) * radialDist
+      this.dropletInstanced.visible = true;
+      for (let i = 0; i < this.dropletMeta.length; i++) {
+        const meta = this.dropletMeta[i];
+        const cycle = (sec * meta.speed + meta.phaseOffset) % 1;
+        const radialDist = 0.04 + cycle * meta.maxRadius;
+        // Parabolic gravity hop inside receiving bottle neck
+        const arcHeight = 4 * cycle * (1 - cycle) * meta.peakHeight;
+        const s = Math.max(0.22, 1.0 - cycle * 0.68);
+        _dropDummy.position.set(
+          surfacePoint.x + Math.cos(meta.angle + sec * 0.85) * radialDist,
+          surfacePoint.y + 0.025 + arcHeight,
+          surfacePoint.z + Math.sin(meta.angle + sec * 0.85) * radialDist
         );
-        drop.scale.setScalar(s);
+        _dropDummy.rotation.set(0, 0, 0);
+        _dropDummy.scale.setScalar(s);
+        _dropDummy.updateMatrix();
+        this.dropletInstanced.setMatrixAt(i, _dropDummy.matrix);
       }
+      this.dropletInstanced.instanceMatrix.needsUpdate = true;
     }
   }
 
@@ -276,16 +352,51 @@ export class PourAnimator {
     if (this.splashRingMesh) {
       this.splashRingMesh.visible = false;
     }
-    for (let i = 0; i < this.splashDroplets.length; i++) {
-      this.splashDroplets[i].visible = false;
+    if (this.dropletInstanced) {
+      this.dropletInstanced.visible = false;
+    }
+  }
+
+  _computeDonorBaseForAngle(angle, outVec) {
+    _tmpRotatedLip.copy(this._lipLocal).applyAxisAngle(Z_AXIS, angle);
+    return outVec.copy(this._targetLipWorld).sub(_tmpRotatedLip);
+  }
+
+  _recomputePourEndpoints() {
+    const p = this.activePour;
+    if (!p) return;
+
+    this._donorHomePos.copy(p.donorBottle.basePos);
+    this._receiverPos.copy(p.receiverBottle.basePos);
+
+    const hasShelfAbove = this.shelfRows > 1 && this._receiverPos.y < this.maxRowY - 0.1;
+    const pourZOffset = hasShelfAbove
+      ? (this.shelfFrontZ + p.bodyClearance + 0.16)
+      : (p.bodyClearance + 0.50);
+    p.hasShelfAbove = hasShelfAbove;
+    p.travelZArc = this.shelfRows > 1 ? 0.95 : 0.42;
+
+    this._lipLocal.set(p.sideSign * p.lipRadius, 3.64, 0);
+    this._targetLipWorld.set(
+      this._receiverPos.x - p.sideSign * 0.16,
+      this._receiverPos.y + (hasShelfAbove ? 4.10 : 4.18),
+      this._receiverPos.z + pourZOffset
+    );
+
+    this._computeDonorBaseForAngle(p.startAngle, this._startPourBase);
+    this._computeDonorBaseForAngle(p.endAngle, this._endPourBase);
+  }
+
+  syncLayoutAfterResize() {
+    if (!this.activePour) return;
+    this._recomputePourEndpoints();
+    if (this.activePour.stage === 0) {
+      this._donorStartPos.copy(this.activePour.donorBottle.basePos);
     }
   }
 
   cancel() {
-    if (this.activeAnimId !== null) {
-      cancelAnimationFrame(this.activeAnimId);
-      this.activeAnimId = null;
-    }
+    this.activePour = null;
     this.hideStream();
     if (this.activeDonor && this.activeDonor.basePos) {
       this.activeDonor.group.position.copy(this.activeDonor.basePos);
@@ -307,8 +418,168 @@ export class PourAnimator {
     this.activeDonor = null;
   }
 
+  _setShadowForLift(donorBottle, liftRatio) {
+    const clamped = Math.max(0, Math.min(1, liftRatio));
+    const shadow = donorBottle.contactShadow;
+    const caustic = donorBottle.causticGlow;
+    if (shadow) {
+      shadow.material.opacity = THREE.MathUtils.lerp(0.44, 0.12, clamped);
+      const s = THREE.MathUtils.lerp(1.0, 0.72, clamped);
+      shadow.scale.set(s, s, 1);
+    }
+    if (caustic) {
+      caustic.material.opacity = (donorBottle.causticBaseOpacity || 0) * THREE.MathUtils.lerp(1.0, 0.1, clamped);
+      const cs = THREE.MathUtils.lerp(1.0, 0.78, clamped);
+      caustic.scale.set(cs, cs, 1);
+    }
+  }
+
   /**
-   * Performs a lip-anchored cinematic tilt-and-pour animation with synchronized liquid levels
+   * Advances the active pour animation strictly inside SceneManager's single rAF loop
+   */
+  update(dt) {
+    const p = this.activePour;
+    if (!p) return false;
+
+    const dtMs = dt * 1000;
+    p.stageElapsed += dtMs;
+
+    const donorGroup = p.donorBottle.group;
+
+    // Carry sub-frame overflow cleanly across stage transitions so motion never stutters
+    let transitioned = true;
+    while (transitioned && this.activePour === p) {
+      transitioned = false;
+
+      if (p.stage === 0) {
+        const t = Math.min(1, p.stageElapsed / p.approachDuration);
+        const ease = smoothstep(t);
+        const arc = Math.sin(t * Math.PI);
+
+        donorGroup.position.lerpVectors(this._donorStartPos, this._startPourBase, ease);
+        donorGroup.position.y += arc * 0.75;
+        donorGroup.position.z += arc * p.travelZArc;
+        donorGroup.rotation.z = THREE.MathUtils.lerp(0, p.startAngle, ease);
+        this._setShadowForLift(p.donorBottle, ease);
+
+        if (p.stageElapsed >= p.approachDuration) {
+          const overflow = p.stageElapsed - p.approachDuration;
+          p.stage = 1;
+          p.stageElapsed = Math.max(0, overflow);
+          p.receiverBottle.isReceivingPour = true;
+          if (!this.reducedMotion) p.receiverLiquid.triggerSlosh(0.18);
+          if (p.onPourStart) p.onPourStart(p.pourDuration / 1000);
+          transitioned = true;
+        }
+      } else if (p.stage === 1) {
+        const t = Math.min(1, p.stageElapsed / p.pourDuration);
+        const angleEase = smoothstep(t);
+        const angle = THREE.MathUtils.lerp(p.startAngle, p.endAngle, angleEase);
+
+        this._computeDonorBaseForAngle(angle, _tmpDonorBase);
+        donorGroup.position.copy(_tmpDonorBase);
+        donorGroup.rotation.z = angle;
+        this._setShadowForLift(p.donorBottle, 1);
+
+        const pourProgress = Math.min(1, t / 0.94);
+        const donorLevel = THREE.MathUtils.lerp(
+          p.fromSegmentsBefore.length,
+          p.fromSegmentsBefore.length - p.pourCount,
+          pourProgress
+        );
+        const receiverLevel = THREE.MathUtils.lerp(
+          p.toSegmentsBefore.length,
+          p.toSegmentsBefore.length + p.pourCount,
+          pourProgress
+        );
+
+        p.donorLiquid.setAnimatedLevel(p.fromSegmentsBefore, donorLevel, null);
+        p.receiverLiquid.setAnimatedLevel(p.toSegmentsBefore, receiverLevel, p.color);
+
+        if (t < 0.96) {
+          _rotatedLip.copy(this._lipLocal).applyAxisAngle(Z_AXIS, angle);
+          _streamStart.copy(donorGroup.position).add(_rotatedLip);
+          _lipBend.set(
+            this._receiverPos.x - p.sideSign * 0.05,
+            this._receiverPos.y + (p.hasShelfAbove ? 3.88 : 3.96),
+            THREE.MathUtils.lerp(this._receiverPos.z, _streamStart.z, 0.45)
+          );
+          _mouthCenter.set(
+            this._receiverPos.x,
+            this._receiverPos.y + 3.48,
+            this._receiverPos.z + 0.02
+          );
+          const surfaceY = this._receiverPos.y + p.receiverLiquid.getSurfaceY(receiverLevel);
+          _surfacePoint.set(
+            this._receiverPos.x,
+            surfaceY,
+            this._receiverPos.z
+          );
+
+          const startTaper = Math.min(1, t / 0.09);
+          const endTaper = Math.min(1, (0.96 - t) / 0.11);
+          const radius = THREE.MathUtils.lerp(0.015, 0.062, Math.max(0, Math.min(startTaper, endTaper)));
+
+          this.updateStream(
+            _streamStart,
+            _lipBend,
+            _mouthCenter,
+            _surfacePoint,
+            p.color.hex,
+            p.color.emissive,
+            radius,
+            p.stageElapsed
+          );
+        } else {
+          this.hideStream();
+        }
+
+        if (p.stageElapsed >= p.pourDuration) {
+          const overflow = p.stageElapsed - p.pourDuration;
+          this.hideStream();
+          p.receiverBottle.isReceivingPour = false;
+          if (!this.reducedMotion) {
+            p.receiverLiquid.triggerSlosh(-0.14);
+            p.donorLiquid.triggerSlosh(-p.tiltDirection * 0.16);
+          }
+          p.stage = 2;
+          p.stageElapsed = Math.max(0, overflow);
+          transitioned = true;
+        }
+      } else {
+        const t = Math.min(1, p.stageElapsed / p.recoverDuration);
+        const ease = smoothstep(t);
+        const arc = Math.sin(t * Math.PI);
+
+        donorGroup.position.lerpVectors(this._endPourBase, this._donorHomePos, ease);
+        donorGroup.position.y += arc * 0.35;
+        donorGroup.position.z += arc * p.travelZArc;
+        donorGroup.rotation.z = THREE.MathUtils.lerp(p.endAngle, 0, ease);
+        this._setShadowForLift(p.donorBottle, 1 - ease);
+
+        if (p.stageElapsed >= p.recoverDuration) {
+          donorGroup.position.copy(this._donorHomePos);
+          donorGroup.rotation.set(0, 0, 0);
+          p.donorBottle.targetY = this._donorHomePos.y;
+          if (!this.reducedMotion) p.donorLiquid.triggerSlosh(p.tiltDirection * 0.15);
+          this._setShadowForLift(p.donorBottle, 0);
+          this.hideStream();
+          const onComplete = p.onComplete;
+          // Clear active pour BEFORE callback so queued clicks / auto-solve can start a new pour cleanly
+          this.activePour = null;
+          this.activeDonor = null;
+          this.activeReceiver = null;
+          if (onComplete) onComplete();
+          return true;
+        }
+      }
+    }
+
+    return true;
+  }
+
+  /**
+   * Starts a lip-anchored cinematic tilt-and-pour animation driven by SceneManager's rAF loop
    */
   animatePour({
     donorBottle,
@@ -324,16 +595,13 @@ export class PourAnimator {
   }) {
     this.cancel();
 
-    const donorGroup = donorBottle.group;
-    const donorStartPos = donorGroup.position.clone();
-    const donorHomePos = donorBottle.basePos.clone();
-    const receiverPos = receiverBottle.basePos.clone();
-
     this.activeDonor = donorBottle;
     this.activeReceiver = receiverBottle;
     receiverBottle.isReceivingPour = false;
 
     const capacity = donorLiquid.maxCapacity || 4;
+    const donorHomePos = donorBottle.basePos;
+    const receiverPos = receiverBottle.basePos;
 
     // Smart approach side: if bottles are aligned in the same column, lean inward toward center
     const approachFromLeft = Math.abs(donorHomePos.x - receiverPos.x) < 0.25
@@ -346,23 +614,6 @@ export class PourAnimator {
     // Skin-accurate lip offset & dynamic Z-clearance so donor never clips adjacent bottles or upper shelves
     const lipRadius = (donorBottle.spec?.lipRadius || 0.44) * 0.94;
     const bodyClearance = Math.max(0.54, (donorBottle.spec?.haloRadius || 0.68) * 0.80);
-    const hasShelfAbove = this.shelfRows > 1 && receiverPos.y < this.maxRowY - 0.1;
-    const pourZOffset = hasShelfAbove
-      ? (this.shelfFrontZ + bodyClearance + 0.16)
-      : (bodyClearance + 0.50);
-    const travelZArc = this.shelfRows > 1 ? 0.95 : 0.42;
-
-    const lipLocal = new THREE.Vector3(sideSign * lipRadius, 3.64, 0);
-    const targetLipWorld = new THREE.Vector3(
-      receiverPos.x - sideSign * 0.16,
-      receiverPos.y + (hasShelfAbove ? 4.10 : 4.18),
-      receiverPos.z + pourZOffset
-    );
-
-    const getDonorBaseForAngle = (angle) => {
-      const rotatedLip = lipLocal.clone().applyAxisAngle(Z_AXIS, angle);
-      return targetLipWorld.clone().sub(rotatedLip);
-    };
 
     // Fill-aware tilt range: fuller bottles tip less initially and steepen as they empty
     const startFill = fromSegmentsBefore.length / capacity;
@@ -370,156 +621,39 @@ export class PourAnimator {
     const startAngle = tiltDirection * THREE.MathUtils.degToRad(THREE.MathUtils.lerp(70, 52, startFill));
     const endAngle = tiltDirection * THREE.MathUtils.degToRad(THREE.MathUtils.lerp(86, 66, endFill));
 
-    const startPourBase = getDonorBaseForAngle(startAngle);
-    const endPourBase = getDonorBaseForAngle(endAngle);
-
     const approachDuration = this.reducedMotion ? 140 : 300;
     const pourDuration = this.reducedMotion ? 180 + pourCount * 160 : 280 + pourCount * 300;
     const recoverDuration = this.reducedMotion ? 140 : 320;
 
-    const shadow = donorBottle.contactShadow;
-    const caustic = donorBottle.causticGlow;
-    const setShadowForLift = (liftRatio) => {
-      const clamped = Math.max(0, Math.min(1, liftRatio));
-      if (shadow) {
-        shadow.material.opacity = THREE.MathUtils.lerp(0.44, 0.12, clamped);
-        const s = THREE.MathUtils.lerp(1.0, 0.72, clamped);
-        shadow.scale.set(s, s, 1);
-      }
-      if (caustic) {
-        caustic.material.opacity = (donorBottle.causticBaseOpacity || 0) * THREE.MathUtils.lerp(1.0, 0.1, clamped);
-        const cs = THREE.MathUtils.lerp(1.0, 0.78, clamped);
-        caustic.scale.set(cs, cs, 1);
-      }
+    this._donorStartPos.copy(donorBottle.group.position);
+
+    this.activePour = {
+      donorBottle,
+      donorLiquid,
+      receiverBottle,
+      receiverLiquid,
+      pourCount,
+      color,
+      fromSegmentsBefore,
+      toSegmentsBefore,
+      onPourStart,
+      onComplete,
+      sideSign,
+      tiltDirection,
+      lipRadius,
+      bodyClearance,
+      hasShelfAbove: false,
+      travelZArc: 0.42,
+      startAngle,
+      endAngle,
+      approachDuration,
+      pourDuration,
+      recoverDuration,
+      stage: 0, // 0: lift & approach, 1: lip-locked pour, 2: return home
+      stageElapsed: 0
     };
 
-    let stage = 0; // 0: lift & approach, 1: lip-locked pour, 2: return home
-    let startTime = performance.now();
+    this._recomputePourEndpoints();
     if (!this.reducedMotion) donorLiquid.triggerSlosh(tiltDirection * 0.22);
-
-    const animateFrame = (now) => {
-      const elapsed = now - startTime;
-
-      if (stage === 0) {
-        const t = Math.min(1, elapsed / approachDuration);
-        const ease = smoothstep(t);
-        const arc = Math.sin(t * Math.PI);
-
-        donorGroup.position.lerpVectors(donorStartPos, startPourBase, ease);
-        donorGroup.position.y += arc * 0.75;
-        donorGroup.position.z += arc * travelZArc;
-        donorGroup.rotation.z = THREE.MathUtils.lerp(0, startAngle, ease);
-        setShadowForLift(ease);
-
-        if (t >= 1) {
-          stage = 1;
-          startTime = performance.now();
-          receiverBottle.isReceivingPour = true;
-          if (!this.reducedMotion) receiverLiquid.triggerSlosh(0.18);
-          if (onPourStart) onPourStart(pourDuration / 1000);
-        }
-        this.activeAnimId = requestAnimationFrame(animateFrame);
-      } else if (stage === 1) {
-        const t = Math.min(1, elapsed / pourDuration);
-        const angleEase = smoothstep(t);
-        const angle = THREE.MathUtils.lerp(startAngle, endAngle, angleEase);
-
-        donorGroup.position.copy(getDonorBaseForAngle(angle));
-        donorGroup.rotation.z = angle;
-        setShadowForLift(1);
-
-        const pourProgress = Math.min(1, t / 0.94);
-        const donorLevel = THREE.MathUtils.lerp(
-          fromSegmentsBefore.length,
-          fromSegmentsBefore.length - pourCount,
-          pourProgress
-        );
-        const receiverLevel = THREE.MathUtils.lerp(
-          toSegmentsBefore.length,
-          toSegmentsBefore.length + pourCount,
-          pourProgress
-        );
-
-        donorLiquid.setAnimatedLevel(fromSegmentsBefore, donorLevel, null);
-        receiverLiquid.setAnimatedLevel(toSegmentsBefore, receiverLevel, color);
-
-        if (t < 0.96) {
-          _rotatedLip.copy(lipLocal).applyAxisAngle(Z_AXIS, angle);
-          _streamStart.copy(donorGroup.position).add(_rotatedLip);
-          _lipBend.set(
-            receiverPos.x - sideSign * 0.05,
-            receiverPos.y + (hasShelfAbove ? 3.88 : 3.96),
-            THREE.MathUtils.lerp(receiverPos.z, _streamStart.z, 0.45)
-          );
-          _mouthCenter.set(
-            receiverPos.x,
-            receiverPos.y + 3.48,
-            receiverPos.z + 0.02
-          );
-          const surfaceY = receiverPos.y + receiverLiquid.getSurfaceY(receiverLevel);
-          _surfacePoint.set(
-            receiverPos.x,
-            surfaceY,
-            receiverPos.z
-          );
-
-          const startTaper = Math.min(1, t / 0.09);
-          const endTaper = Math.min(1, (0.96 - t) / 0.11);
-          const radius = THREE.MathUtils.lerp(0.015, 0.062, Math.max(0, Math.min(startTaper, endTaper)));
-
-          this.updateStream(
-            _streamStart,
-            _lipBend,
-            _mouthCenter,
-            _surfacePoint,
-            color.hex,
-            color.emissive,
-            radius,
-            elapsed
-          );
-        } else {
-          this.hideStream();
-        }
-
-        if (t >= 1) {
-          this.hideStream();
-          receiverBottle.isReceivingPour = false;
-          if (!this.reducedMotion) {
-            receiverLiquid.triggerSlosh(-0.14);
-            donorLiquid.triggerSlosh(-tiltDirection * 0.16);
-          }
-          stage = 2;
-          startTime = performance.now();
-        }
-        this.activeAnimId = requestAnimationFrame(animateFrame);
-      } else {
-        const t = Math.min(1, elapsed / recoverDuration);
-        const ease = smoothstep(t);
-        const arc = Math.sin(t * Math.PI);
-
-        donorGroup.position.lerpVectors(endPourBase, donorHomePos, ease);
-        donorGroup.position.y += arc * 0.35;
-        donorGroup.position.z += arc * travelZArc;
-        donorGroup.rotation.z = THREE.MathUtils.lerp(endAngle, 0, ease);
-        setShadowForLift(1 - ease);
-
-        if (t >= 1) {
-          donorGroup.position.copy(donorHomePos);
-          donorGroup.rotation.set(0, 0, 0);
-          donorBottle.targetY = donorHomePos.y;
-          if (!this.reducedMotion) donorLiquid.triggerSlosh(tiltDirection * 0.15);
-          setShadowForLift(0);
-          this.hideStream();
-          this.activeAnimId = null;
-          this.activeDonor = null;
-          this.activeReceiver = null;
-          if (onComplete) onComplete();
-          return;
-        }
-        this.activeAnimId = requestAnimationFrame(animateFrame);
-      }
-    };
-
-    this.activeAnimId = requestAnimationFrame(animateFrame);
   }
 }

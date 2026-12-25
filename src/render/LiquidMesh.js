@@ -78,17 +78,46 @@ function createMysteryBadgeTexture() {
 }
 
 const MYSTERY_TEXTURE = createMysteryBadgeTexture();
-const SHARED_BUBBLE_GEO = new THREE.SphereGeometry(0.024, 6, 6);
 const DEFAULT_CLIP_PLANE = new THREE.Plane(new THREE.Vector3(0, -1, 0), 100);
+
+const LIQUID_GEO_CACHE = new Map();
+
+function markShared(resource) {
+  if (resource) {
+    resource.userData = resource.userData || {};
+    resource.userData.shared = true;
+  }
+  return resource;
+}
+
+function getSharedLiquidGeometries(skin, capacity, radialSegments, radii, layerHeight) {
+  const key = `${skin}_${capacity}`;
+  if (LIQUID_GEO_CACHE.has(key)) return LIQUID_GEO_CACHE.get(key);
+
+  const capGeo = markShared(new THREE.CylinderGeometry(1, 1, 0.04, radialSegments));
+  const layerGeos = [];
+  for (let i = 0; i < capacity; i++) {
+    layerGeos.push(markShared(new THREE.CylinderGeometry(radii[i + 1], radii[i], layerHeight * 1.003, radialSegments)));
+  }
+  const seamGeos = [];
+  const seamSegs = radialSegments === 8 ? 8 : 32;
+  for (let i = 0; i < capacity - 1; i++) {
+    seamGeos.push(markShared(new THREE.TorusGeometry(radii[i + 1] * 0.995, 0.011, 8, seamSegs)));
+  }
+
+  const geos = { capGeo, layerGeos, seamGeos };
+  LIQUID_GEO_CACHE.set(key, geos);
+  return geos;
+}
 
 function getSegmentVisual(seg) {
   if (seg.isMystery && !seg.isRevealed) {
     return {
       key: '__mystery__',
       colorId: -1,
-      hex: '#475569',
-      emissive: '#1e293b',
-      emissiveIntensity: 0.16,
+      hex: '#334155',
+      emissive: '#312e81',
+      emissiveIntensity: 0.26,
       isMystery: true
     };
   }
@@ -134,9 +163,8 @@ export class LiquidMesh {
     this.layerMeshes = [];
     this.seamMeshes = [];
     this.mysteryBadges = [];
-    this.bubbles = [];
+    this.bubbleParticles = [];
     this.revealAnims = [];
-    this.bubbleMat = null;
     this.meniscusMesh = null;
 
     this.initMeshes();
@@ -206,37 +234,64 @@ export class LiquidMesh {
   }
 
   initMeshes() {
-    const capGeo = new THREE.CylinderGeometry(1, 1, 0.04, this.radialSegments);
+    const geos = getSharedLiquidGeometries(
+      this.skin,
+      this.maxCapacity,
+      this.radialSegments,
+      this.radii,
+      this.layerHeight
+    );
+
     const capMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.08,
-      metalness: 0.12,
+      roughness: 0.06,
+      metalness: 0.14,
       emissive: 0xffffff,
-      emissiveIntensity: 0.18,
+      emissiveIntensity: 0.26,
       transparent: true,
-      opacity: 0.92
+      opacity: 0.94,
+      side: THREE.DoubleSide
     });
-    this.meniscusMesh = new THREE.Mesh(capGeo, capMat);
+    this.meniscusMesh = new THREE.Mesh(geos.capGeo, capMat);
     this.meniscusMesh.visible = false;
     this.meniscusMesh.renderOrder = 2;
     this.group.add(this.meniscusMesh);
 
-    for (let i = 0; i < this.maxCapacity; i++) {
-      const rBottom = this.radii[i];
-      const rTop = this.radii[i + 1];
-      const geo = new THREE.CylinderGeometry(rTop, rBottom, this.layerHeight * 1.003, this.radialSegments);
+    const applyLiquidShader = (material) => {
+      material.customProgramCacheKey = () => 'aquasort-liquid-v1';
+      material.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <opaque_fragment>',
+          /* glsl */ `
+          {
+            vec3 aqViewDir = normalize(vViewPosition);
+            float aqNdotV = clamp(abs(dot(normalize(normal), aqViewDir)), 0.0, 1.0);
+            float aqFresnel = pow(1.0 - aqNdotV, 2.2);
+            // Deeper richer core, bright translucent glass-edge glow
+            outgoingLight *= mix(0.92, 1.24, aqFresnel);
+            outgoingLight += diffuseColor.rgb * aqFresnel * 0.26;
+            // Subtle backlit sun-aligned subsurface warmth
+            float aqBacklit = pow(max(0.0, dot(aqViewDir, normalize(vec3(-0.35, -0.45, 0.82)))), 3.0);
+            outgoingLight += diffuseColor.rgb * aqBacklit * 0.16;
+          }
+          #include <opaque_fragment>`
+        );
+      };
+    };
 
+    for (let i = 0; i < this.maxCapacity; i++) {
       const mat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        roughness: 0.22,
-        metalness: 0.04,
+        roughness: 0.16,
+        metalness: 0.05,
         emissive: 0x000000,
-        emissiveIntensity: 0.08,
+        emissiveIntensity: 0.10,
         clippingPlanes: [this.clipPlane],
         side: THREE.DoubleSide
       });
+      applyLiquidShader(mat);
 
-      const mesh = new THREE.Mesh(geo, mat);
+      const mesh = new THREE.Mesh(geos.layerGeos[i], mat);
       mesh.position.y = this.baseY + (i + 0.5) * this.layerHeight;
       mesh.visible = false;
       mesh.renderOrder = 0;
@@ -264,16 +319,14 @@ export class LiquidMesh {
     }
 
     const seamMat = new THREE.MeshBasicMaterial({
-      color: 0x020617,
+      color: 0xdbeafe,
       transparent: true,
-      opacity: 0.36,
+      opacity: 0.22,
       depthWrite: false,
       clippingPlanes: [this.clipPlane]
     });
     for (let i = 0; i < this.maxCapacity - 1; i++) {
-      const seamRadius = this.radii[i + 1] * 0.995;
-      const seamGeo = new THREE.TorusGeometry(seamRadius, 0.011, 8, this.radialSegments === 8 ? 8 : 32);
-      const seam = new THREE.Mesh(seamGeo, seamMat);
+      const seam = new THREE.Mesh(geos.seamGeos[i], seamMat);
       seam.rotation.x = Math.PI / 2;
       seam.position.y = this.baseY + (i + 1) * this.layerHeight;
       seam.visible = false;
@@ -284,29 +337,15 @@ export class LiquidMesh {
   }
 
   initBubbles() {
-    this.bubbleMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.34,
-      depthWrite: false
-    });
-
+    this.bubbleParticles = [];
     for (let i = 0; i < 6; i++) {
-      const mesh = new THREE.Mesh(SHARED_BUBBLE_GEO, this.bubbleMat);
-      const angle = (i / 6) * Math.PI * 2 + Math.random() * 0.6;
-      const distFrac = 0.25 + Math.random() * 0.45;
-      mesh.userData = {
-        angle,
-        distFrac,
+      this.bubbleParticles.push({
+        angle: (i / 6) * Math.PI * 2 + Math.random() * 0.6,
+        distFrac: 0.25 + Math.random() * 0.45,
         speed: 0.22 + Math.random() * 0.28,
-        phase: Math.random()
-      };
-      const scale = 0.55 + Math.random() * 0.8;
-      mesh.scale.setScalar(scale);
-      mesh.visible = false;
-      mesh.renderOrder = 2;
-      this.group.add(mesh);
-      this.bubbles.push(mesh);
+        phase: Math.random(),
+        scale: 0.55 + Math.random() * 0.8
+      });
     }
   }
 
@@ -424,36 +463,57 @@ export class LiquidMesh {
       const surfaceY = this.getSurfaceY(this.currentFloatLevel);
       const r = this.getRadiusAtLevel(this.currentFloatLevel);
 
-      // Keep extended top cylinder strictly below shoulder/lip and skip overhang on nearly-empty bottles
+      // Keep extended top cylinder strictly below shoulder/lip and clamp radial overhang on tapered skins
       if (this.topVisibleSlot >= 0 && this.topVisibleSlot < this.layerMeshes.length) {
         const topMesh = this.layerMeshes[this.topVisibleSlot];
         const baseFrac = topMesh.userData.baseFrac || 1;
         const baseTopY = this.baseY + (this.topVisibleSlot + baseFrac) * this.layerHeight;
         const extra = Math.min(0.48, r * Math.tan(Math.abs(planeAngle)) + 0.05);
-        const targetTopY = Math.min(3.45, baseTopY + extra);
+        const targetTopY = Math.min(3.38, baseTopY + extra);
         const baseBottomY = this.baseY + this.topVisibleSlot * this.layerHeight;
         const newHeight = Math.max(0.001, targetTopY - baseBottomY);
         topMesh.scale.y = newHeight / this.layerHeight;
         topMesh.position.y = baseBottomY + newHeight * 0.5;
+
+        const baseRadiusAtTop = this.getRadiusAtLevel(this.topVisibleSlot + baseFrac);
+        const targetRadiusAtTop = this.getRadiusAtLevel((targetTopY - this.baseY) / this.layerHeight);
+        const radialScale = baseRadiusAtTop > 0.05
+          ? THREE.MathUtils.clamp(targetRadiusAtTop / baseRadiusAtTop, 0.86, 1.0)
+          : 1.0;
+        topMesh.scale.x = radialScale;
+        topMesh.scale.z = radialScale;
       }
 
-      // Compute world-space clipping plane keeping fluid below horizontal/sloshed surface
-      bottleGroup.updateMatrixWorld(true);
+      // Fast local matrix update (bottles are direct children of scene)
+      bottleGroup.updateMatrix();
+      bottleGroup.matrixWorld.copy(bottleGroup.matrix);
       _tmpNormal.set(Math.sin(planeAngle), -Math.cos(planeAngle), 0).normalize();
       _tmpPoint.set(0, surfaceY, 0);
       this.clipPlane.setFromNormalAndCoplanarPoint(_tmpNormal, _tmpPoint);
       this.clipPlane.applyMatrix4(bottleGroup.matrixWorld);
 
-      // Only show flat meniscus cap on gentle slosh; on steep pour tilts, the clipped liquid top
-      // already forms the exact surface without poking past the rounded bottle walls!
-      const lowestCapY = surfaceY - r * Math.abs(Math.sin(planeAngle));
-      const capFitsInside = Math.abs(planeAngle) <= 0.34 && lowestCapY >= this.baseY + 0.06;
-      this.meniscusMesh.visible = capFitsInside;
-      if (capFitsInside) {
-        const cosA = Math.max(0.75, Math.cos(planeAngle));
-        this.meniscusMesh.position.y = surfaceY;
+      // Keep a glossy elliptical surface cap visible across gentle slosh & steep pour angles
+      // without poking past the inner bottle wall or base
+      const cosA = Math.max(0.52, Math.cos(planeAngle));
+      const sinAbs = Math.abs(Math.sin(planeAngle));
+      const safeRadius = this.getRadiusAtLevel(
+        Math.max(0, (surfaceY - this.baseY) / this.layerHeight)
+      );
+      const maxInnerR = Math.max(0.18, safeRadius * 0.96);
+      const ellipseX = THREE.MathUtils.clamp(maxInnerR / cosA, maxInnerR, maxInnerR * 1.18);
+      const lowestEdgeY = surfaceY - ellipseX * sinAbs;
+      const capYOffset = lowestEdgeY < this.baseY + 0.04 ? (this.baseY + 0.04 - lowestEdgeY) * 0.45 : 0;
+      const clampedScaleX = Math.min(ellipseX, Math.max(0.12, (surfaceY + capYOffset - (this.baseY + 0.02)) / Math.max(0.25, sinAbs)));
+
+      this.meniscusMesh.visible = this.currentFloatLevel > 0.06;
+      if (this.meniscusMesh.visible) {
+        this.meniscusMesh.position.y = surfaceY + capYOffset - 0.01;
         this.meniscusMesh.rotation.z = planeAngle;
-        this.meniscusMesh.scale.set(Math.min(r * 0.99, (r * 0.97) / cosA), 1, r * 0.97);
+        this.meniscusMesh.scale.set(
+          THREE.MathUtils.clamp(clampedScaleX, maxInnerR * 0.55, maxInnerR * 1.04),
+          1,
+          maxInnerR * 0.97
+        );
       }
     } else {
       // Restore clean unclipped upright state
@@ -462,7 +522,7 @@ export class LiquidMesh {
         const topMesh = this.layerMeshes[this.topVisibleSlot];
         const baseFrac = topMesh.userData.baseFrac || 0;
         if (baseFrac > 0) {
-          topMesh.scale.y = Math.max(0.001, baseFrac);
+          topMesh.scale.set(1, Math.max(0.001, baseFrac), 1);
           topMesh.position.y = this.baseY + (this.topVisibleSlot + baseFrac * 0.5) * this.layerHeight;
         }
       }
@@ -476,69 +536,60 @@ export class LiquidMesh {
     }
   }
 
-  updateBubbles(dt, isReceiving = false) {
-    if (this.currentFloatLevel < 0.18) {
-      this.bubbles.forEach((b) => { b.visible = false; });
-      return;
-    }
-
-    const minY = this.baseY + 0.06;
-    const maxY = Math.max(minY + 0.08, this.getSurfaceY(this.currentFloatLevel) - 0.06);
-    const speedMult = isReceiving ? 2.6 : 1.0;
-    this.bubbleMat.opacity = isReceiving ? 0.62 : 0.30;
-
-    for (let i = 0; i < this.bubbles.length; i++) {
-      const b = this.bubbles[i];
-      b.visible = true;
-      b.userData.phase = (b.userData.phase + dt * b.userData.speed * speedMult) % 1;
-      const y = THREE.MathUtils.lerp(minY, maxY, b.userData.phase);
-      const lvl = (y - this.baseY) / this.layerHeight;
-      const r = this.getRadiusAtLevel(lvl) * b.userData.distFrac;
-      const wobble = Math.sin(b.userData.phase * Math.PI * 4 + i) * 0.04;
-      b.position.set(
-        Math.cos(b.userData.angle) * r + wobble,
-        y,
-        Math.sin(b.userData.angle) * r
-      );
+  /**
+   * Subtle iridescent shimmer & breathing '?' pulse for unrevealed mystery layers
+   */
+  updateMysteryShimmer(elapsed, bottleIdx = 0, reducedMotion = false) {
+    if (reducedMotion) return;
+    for (let i = 0; i < this.mysteryBadges.length; i++) {
+      const badge = this.mysteryBadges[i];
+      if (!badge.visible) continue;
+      const wave = Math.sin(elapsed * 2.6 + bottleIdx * 0.9 + i * 1.3);
+      const s = 0.41 + wave * 0.028;
+      badge.scale.set(s, s, 1);
+      badge.material.opacity = 0.88 + wave * 0.10;
+      const mesh = this.layerMeshes[i];
+      if (mesh && mesh.visible) {
+        mesh.material.emissiveIntensity = 0.24 + (wave * 0.5 + 0.5) * 0.18;
+      }
     }
   }
 
-  setTopLayerScale(currentCount, scaleY) {
-    if (currentCount <= 0) return;
-    const topIdx = currentCount - 1;
-    const mesh = this.layerMeshes[topIdx];
-    if (mesh) {
-      const clamped = Math.max(0.001, scaleY);
-      mesh.userData.baseFrac = clamped;
-      mesh.scale.y = clamped;
-      mesh.position.y = this.baseY + (topIdx + clamped * 0.5) * this.layerHeight;
-      const floatLevel = topIdx + clamped;
-      this.currentFloatLevel = floatLevel;
-      const r = this.getRadiusAtLevel(floatLevel) * 0.985;
-      this.meniscusMesh.position.y = this.getSurfaceY(floatLevel);
-      this.meniscusMesh.scale.set(r, 1, r);
+  /**
+   * Advances bubble particle simulation; rendered by SceneManager's single InstancedMesh
+   */
+  updateBubbles(dt, isReceiving = false) {
+    if (this.currentFloatLevel < 0.18) return false;
+    const speedMult = isReceiving ? 2.6 : 1.0;
+    for (let i = 0; i < this.bubbleParticles.length; i++) {
+      const p = this.bubbleParticles[i];
+      p.phase = (p.phase + dt * p.speed * speedMult) % 1;
     }
+    return true;
   }
 
   dispose() {
     this.layerMeshes.forEach((mesh) => {
-      mesh.geometry.dispose();
-      mesh.material.dispose();
+      if (mesh.geometry && !mesh.geometry.userData?.shared) mesh.geometry.dispose();
+      if (mesh.material && !mesh.material.userData?.shared) mesh.material.dispose();
     });
     this.mysteryBadges.forEach((badge) => {
-      badge.material.dispose();
+      if (badge.material && !badge.material.userData?.shared) badge.material.dispose();
     });
     if (this.seamMeshes.length > 0) {
       const sharedSeamMat = this.seamMeshes[0].material;
-      this.seamMeshes.forEach((seam) => seam.geometry.dispose());
-      sharedSeamMat.dispose();
-    }
-    if (this.bubbleMat) {
-      this.bubbleMat.dispose();
+      this.seamMeshes.forEach((seam) => {
+        if (seam.geometry && !seam.geometry.userData?.shared) seam.geometry.dispose();
+      });
+      if (sharedSeamMat && !sharedSeamMat.userData?.shared) sharedSeamMat.dispose();
     }
     if (this.meniscusMesh) {
-      this.meniscusMesh.geometry.dispose();
-      this.meniscusMesh.material.dispose();
+      if (this.meniscusMesh.geometry && !this.meniscusMesh.geometry.userData?.shared) {
+        this.meniscusMesh.geometry.dispose();
+      }
+      if (this.meniscusMesh.material && !this.meniscusMesh.material.userData?.shared) {
+        this.meniscusMesh.material.dispose();
+      }
     }
   }
 }

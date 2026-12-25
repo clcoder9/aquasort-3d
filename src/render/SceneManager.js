@@ -59,7 +59,144 @@ function isBottleDataComplete(segments, capacity = 4) {
   return true;
 }
 
+const SHELF_TEXTURE_CACHE = new Map();
+
+function getShelfTextures(themeId, baseColorHex) {
+  if (SHELF_TEXTURE_CACHE.has(themeId)) return SHELF_TEXTURE_CACHE.get(themeId);
+
+  const width = 512;
+  const height = 256;
+  const colorCanvas = document.createElement('canvas');
+  colorCanvas.width = width;
+  colorCanvas.height = height;
+  const cCtx = colorCanvas.getContext('2d');
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = width;
+  bumpCanvas.height = height;
+  const bCtx = bumpCanvas.getContext('2d');
+
+  const base = new THREE.Color(baseColorHex);
+  const rBase = Math.round(base.r * 255);
+  const gBase = Math.round(base.g * 255);
+  const bBase = Math.round(base.b * 255);
+
+  cCtx.fillStyle = `rgb(${rBase}, ${gBase}, ${bBase})`;
+  cCtx.fillRect(0, 0, width, height);
+  bCtx.fillStyle = 'rgb(128, 128, 128)';
+  bCtx.fillRect(0, 0, width, height);
+
+  if (themeId === 'zen') {
+    // Brushed slate / stone subtle horizontal strata
+    for (let y = 0; y < height; y += 2) {
+      const wave = Math.sin(y * 0.08) * 8 + (Math.random() - 0.5) * 10;
+      const shade = Math.max(-22, Math.min(22, Math.round(wave)));
+      cCtx.fillStyle = `rgba(${shade > 0 ? 220 : 12}, ${shade > 0 ? 235 : 18}, ${shade > 0 ? 240 : 22}, ${Math.abs(shade) / 140})`;
+      cCtx.fillRect(0, y, width, 2);
+      const bv = Math.max(80, Math.min(180, 128 + shade * 2));
+      bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+      bCtx.fillRect(0, y, width, 2);
+    }
+    // Fine bamboo / stone flecks
+    for (let i = 0; i < 420; i++) {
+      const x = Math.random() * width;
+      const y = Math.random() * height;
+      const w = 14 + Math.random() * 44;
+      cCtx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.08)';
+      cCtx.fillRect(x, y, w, 1.5);
+    }
+  } else {
+    // Warm natural wood grain (oak/walnut)
+    for (let y = 0; y < height; y++) {
+      const primary = Math.sin(y * 0.14) * 12;
+      const secondary = Math.sin(y * 0.43 + 1.1) * 5;
+      const grain = primary + secondary;
+      const alpha = Math.min(0.22, Math.abs(grain) / 90);
+      cCtx.fillStyle = grain > 0 ? `rgba(255, 224, 178, ${alpha})` : `rgba(24, 12, 4, ${alpha * 1.1})`;
+      cCtx.fillRect(0, y, width, 1);
+
+      const bv = Math.max(70, Math.min(190, Math.round(128 + grain * 2.2)));
+      bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+      bCtx.fillRect(0, y, width, 1);
+    }
+    // Long flowing wood fibers
+    cCtx.lineWidth = 1.4;
+    bCtx.lineWidth = 1.2;
+    for (let i = 0; i < 65; i++) {
+      const y0 = Math.random() * height;
+      const amp = 2 + Math.random() * 5;
+      const freq = 0.008 + Math.random() * 0.014;
+      const dark = Math.random() > 0.35;
+      cCtx.strokeStyle = dark ? 'rgba(28,14,6,0.16)' : 'rgba(255,228,196,0.09)';
+      bCtx.strokeStyle = dark ? 'rgba(90,90,90,0.35)' : 'rgba(170,170,170,0.3)';
+      cCtx.beginPath();
+      bCtx.beginPath();
+      for (let x = 0; x <= width; x += 24) {
+        const y = y0 + Math.sin(x * freq + i) * amp;
+        if (x === 0) {
+          cCtx.moveTo(x, y);
+          bCtx.moveTo(x, y);
+        } else {
+          cCtx.lineTo(x, y);
+          bCtx.lineTo(x, y);
+        }
+      }
+      cCtx.stroke();
+      bCtx.stroke();
+    }
+  }
+
+  const colorTex = new THREE.CanvasTexture(colorCanvas);
+  colorTex.colorSpace = THREE.SRGBColorSpace;
+  colorTex.wrapS = THREE.RepeatWrapping;
+  colorTex.wrapT = THREE.RepeatWrapping;
+  colorTex.repeat.set(2, 1);
+  colorTex.needsUpdate = true;
+
+  const bumpTex = new THREE.CanvasTexture(bumpCanvas);
+  bumpTex.wrapS = THREE.RepeatWrapping;
+  bumpTex.wrapT = THREE.RepeatWrapping;
+  bumpTex.repeat.set(2, 1);
+  bumpTex.needsUpdate = true;
+
+  const bundle = { map: colorTex, bumpMap: bumpTex };
+  SHELF_TEXTURE_CACHE.set(themeId, bundle);
+  return bundle;
+}
+
+function createMoteTexture() {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const grad = ctx.createRadialGradient(size / 2, size / 2, 1, size / 2, size / 2, size / 2);
+  grad.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+  grad.addColorStop(0.35, 'rgba(255, 255, 255, 0.48)');
+  grad.addColorStop(1, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+const THEME_MOTE_COLORS = {
+  kitchen: 0xffe4a3,
+  zen: 0x99f6e4,
+  greenhouse: 0xfef08a
+};
+
+const MOTE_COUNT = 36;
 const SPARKLE_GEO = new THREE.OctahedronGeometry(0.065, 0);
+const BUBBLE_GEO = new THREE.SphereGeometry(0.024, 6, 6);
+const MAX_SPARKLES = 128;
+const MAX_BUBBLES = 96; // 16 bottles * 6 bubbles
+
+const _instDummy = new THREE.Object3D();
+const _instColor = new THREE.Color();
+const _localPos = new THREE.Vector3();
+const _zAxis = new THREE.Vector3(0, 0, 1);
 
 export class SceneManager {
   constructor(canvasContainer) {
@@ -73,6 +210,11 @@ export class SceneManager {
     this.bottles = [];
     this.contactShadows = [];
     this.sparkles = [];
+    this.sparkleMesh = null;
+    this.bubbleMesh = null;
+    this.ambientMotes = null;
+    this.moteSeeds = [];
+    this.shadowsDirty = true;
     this.corkBounces = [];
     this.shimmerFlashes = [];
     this.shakes = [];
@@ -84,6 +226,10 @@ export class SceneManager {
     this.currentRows = 1;
     this.maxRowY = 0;
     this.shelfHalfWidth = 6.5;
+    this.lastShelfLayoutKey = '';
+    this.canvasRect = null;
+    this.pageHidden = typeof document !== 'undefined' ? document.hidden : false;
+    this.animClock = new THREE.Clock();
     this.envCache = new Map();
     this.pmrem = null;
     this.contactShadowTexture = createContactShadowTexture();
@@ -99,6 +245,7 @@ export class SceneManager {
       this.reducedMotionQuery.addEventListener('change', (e) => {
         this.reducedMotion = e.matches;
         if (this.pourAnimator) this.pourAnimator.setReducedMotion(this.reducedMotion);
+        if (this.ambientMotes) this.ambientMotes.visible = !this.reducedMotion;
       });
     }
 
@@ -118,6 +265,8 @@ export class SceneManager {
     this.initRenderer();
     this.initLights();
     this.initTable();
+    this.initInstancedPools();
+    this.initAmbientMotes();
 
     this.pourAnimator = new PourAnimator(this.scene);
     this.pourAnimator.setReducedMotion(this.reducedMotion);
@@ -126,17 +275,29 @@ export class SceneManager {
     this.applyStudioEnvironment(initialTheme);
 
     window.addEventListener('resize', () => this.onWindowResize());
+    document.addEventListener('visibilitychange', () => {
+      this.pageHidden = document.hidden;
+      if (!this.pageHidden) {
+        // Reset clock delta on resume so animations never jump after tab switch
+        this.animClock.getDelta();
+      }
+    });
+    this.updateCanvasRect();
     this.startAnimationLoop();
   }
 
   initRenderer() {
+    const w = this.container.clientWidth || window.innerWidth;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-    this.renderer.setSize(this.container.clientWidth, this.container.clientHeight);
+    this.renderer.setSize(w, this.container.clientHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.transmissionResolutionScale = w < 768 ? 0.5 : 0.75;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.localClippingEnabled = true;
 
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -145,12 +306,90 @@ export class SceneManager {
     this.container.appendChild(this.renderer.domElement);
   }
 
+  markShadowsDirty() {
+    this.shadowsDirty = true;
+  }
+
+  initInstancedPools() {
+    const bubbleMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.36,
+      depthWrite: false
+    });
+    this.bubbleMesh = new THREE.InstancedMesh(BUBBLE_GEO, bubbleMat, MAX_BUBBLES);
+    this.bubbleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.bubbleMesh.frustumCulled = false;
+    this.bubbleMesh.renderOrder = 2;
+    this.bubbleMesh.count = 0;
+    this.scene.add(this.bubbleMesh);
+
+    const sparkleMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    this.sparkleMesh = new THREE.InstancedMesh(SPARKLE_GEO, sparkleMat, MAX_SPARKLES);
+    this.sparkleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.sparkleMesh.frustumCulled = false;
+    this.sparkleMesh.renderOrder = 8;
+    this.sparkleMesh.count = 0;
+    this.scene.add(this.sparkleMesh);
+  }
+
+  initAmbientMotes() {
+    const positions = new Float32Array(MOTE_COUNT * 3);
+    this.moteSeeds = [];
+    for (let i = 0; i < MOTE_COUNT; i++) {
+      const bx = (Math.random() - 0.5) * 20;
+      const by = Math.random() * 12 - 0.5;
+      const bz = -3.5 - Math.random() * 5.5;
+      positions[i * 3] = bx;
+      positions[i * 3 + 1] = by;
+      positions[i * 3 + 2] = bz;
+      this.moteSeeds.push({
+        bx,
+        by,
+        bz,
+        speedX: 0.18 + Math.random() * 0.25,
+        speedY: 0.22 + Math.random() * 0.30,
+        phase: Math.random() * Math.PI * 2,
+        ampX: 0.55 + Math.random() * 0.65,
+        ampY: 0.45 + Math.random() * 0.6
+      });
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.PointsMaterial({
+      color: THEME_MOTE_COLORS.kitchen,
+      map: createMoteTexture(),
+      size: 0.28,
+      transparent: true,
+      opacity: 0.46,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    this.ambientMotes = new THREE.Points(geo, mat);
+    this.ambientMotes.frustumCulled = false;
+    this.ambientMotes.renderOrder = -1;
+    this.ambientMotes.visible = !this.reducedMotion;
+    this.scene.add(this.ambientMotes);
+  }
+
   /**
    * Builds & caches a studio softbox PMREM environment harmonized with the active background theme
    */
   applyStudioEnvironment(theme = ENV_THEMES[0]) {
     if (!this.pmrem) return;
     this.currentEnvTheme = theme || ENV_THEMES[0];
+    BottleMesh.setThemeColors(this.currentEnvTheme.sunColor, this.currentEnvTheme.rimColor);
+    if (this.ambientMotes) {
+      const moteHex = THEME_MOTE_COLORS[this.currentEnvTheme.id] ?? THEME_MOTE_COLORS.kitchen;
+      this.ambientMotes.material.color.setHex(moteHex);
+    }
     this.updateShelfTheme(this.currentEnvTheme);
     const id = this.currentEnvTheme.id || 'kitchen';
     if (this.envCache.has(id)) {
@@ -254,40 +493,36 @@ export class SceneManager {
   }
 
   clearSparkles() {
-    this.sparkles.forEach((s) => {
-      this.scene.remove(s.mesh);
-      s.mesh.material.dispose();
-    });
     this.sparkles = [];
+    if (this.sparkleMesh) {
+      this.sparkleMesh.count = 0;
+    }
   }
 
   spawnSparkles(origin, colors = [0xfbbf24, 0xffffff], count = 24) {
+    if (!this.sparkleMesh) return;
     for (let i = 0; i < count; i++) {
+      if (this.sparkles.length >= MAX_SPARKLES) {
+        this.sparkles.shift();
+      }
       const colorHex = colors[i % colors.length];
-      const mat = new THREE.MeshBasicMaterial({
-        color: colorHex,
-        transparent: true,
-        opacity: 1.0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false
-      });
-      const mesh = new THREE.Mesh(SPARKLE_GEO, mat);
-      mesh.position.copy(origin);
-      mesh.renderOrder = 8;
-
       const theta = Math.random() * Math.PI * 2;
       const speed = 1.6 + Math.random() * 2.4;
       const vy = 2.0 + Math.random() * 2.8;
-      const scale = 0.65 + Math.random() * 0.9;
-      mesh.scale.setScalar(scale);
+      const baseScale = 0.65 + Math.random() * 0.9;
 
-      this.scene.add(mesh);
       this.sparkles.push({
-        mesh,
+        x: origin.x,
+        y: origin.y,
+        z: origin.z,
         vx: Math.cos(theta) * speed,
         vy,
         vz: Math.sin(theta) * speed * 0.6 + 0.35,
+        rx: 0,
+        ry: 0,
         rotSpeed: (Math.random() - 0.5) * 9,
+        baseScale,
+        colorHex,
         age: 0,
         life: 0.72 + Math.random() * 0.32
       });
@@ -403,20 +638,25 @@ export class SceneManager {
 
   disposeBottle(bottle) {
     this.scene.remove(bottle.group);
-    if (bottle.liquid && bottle.liquid.dispose) {
-      bottle.liquid.dispose();
+    if (bottle.liquid) {
+      if (bottle.liquid.group) {
+        bottle.group.remove(bottle.liquid.group);
+      }
+      if (bottle.liquid.dispose) {
+        bottle.liquid.dispose();
+      }
     }
     const disposedGeos = new Set();
     const disposedMats = new Set();
     bottle.group.traverse((obj) => {
-      if (obj.geometry && !disposedGeos.has(obj.geometry)) {
+      if (obj.geometry && !obj.geometry.userData?.shared && !disposedGeos.has(obj.geometry)) {
         obj.geometry.dispose();
         disposedGeos.add(obj.geometry);
       }
       if (obj.material) {
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         mats.forEach((mat) => {
-          if (!disposedMats.has(mat)) {
+          if (!mat.userData?.shared && !disposedMats.has(mat)) {
             mat.dispose();
             disposedMats.add(mat);
           }
@@ -435,8 +675,23 @@ export class SceneManager {
     }
   }
 
+  updateCanvasRect() {
+    if (this.renderer && this.renderer.domElement) {
+      this.canvasRect = this.renderer.domElement.getBoundingClientRect();
+    }
+    return this.canvasRect;
+  }
+
+  getCanvasRect() {
+    if (!this.canvasRect || this.canvasRect.width === 0 || this.canvasRect.height === 0) {
+      return this.updateCanvasRect();
+    }
+    return this.canvasRect;
+  }
+
   disposeShelfRack() {
     if (!this.shelfGroup) return;
+    this.lastShelfLayoutKey = '';
     this.scene.remove(this.shelfGroup);
     const disposedGeos = new Set();
     const disposedMats = new Set();
@@ -457,15 +712,21 @@ export class SceneManager {
   updateShelfTheme(theme) {
     if (!this.shelfMaterials || !theme?.shelfColors) return;
     const sc = theme.shelfColors;
-    if (this.shelfMaterials.wood) this.shelfMaterials.wood.color.setHex(sc.wood);
+    const themeId = theme.id || 'kitchen';
+    if (this.shelfMaterials.wood) {
+      const tex = getShelfTextures(themeId, sc.wood);
+      this.shelfMaterials.wood.map = tex.map;
+      this.shelfMaterials.wood.bumpMap = tex.bumpMap;
+      this.shelfMaterials.wood.color.setHex(0xffffff);
+      this.shelfMaterials.wood.needsUpdate = true;
+    }
     if (this.shelfMaterials.trim) this.shelfMaterials.trim.color.setHex(sc.trim);
     if (this.shelfMaterials.post) this.shelfMaterials.post.color.setHex(sc.post);
   }
 
   buildShelfRack(layout) {
-    this.disposeShelfRack();
-
     if (layout.rows <= 1) {
+      this.disposeShelfRack();
       if (this.tableMesh) this.tableMesh.visible = true;
       if (this.pourAnimator) {
         this.pourAnimator.setShelfLayout({ rows: 1, maxRowY: 0, shelfFrontZ: 0 });
@@ -473,18 +734,11 @@ export class SceneManager {
       return;
     }
 
-    if (this.tableMesh) this.tableMesh.visible = false;
-
-    const sc = this.currentEnvTheme?.shelfColors || {
-      wood: 0x5c3d28,
-      trim: 0xc99c62,
-      post: 0x3b2618
-    };
-
-    const shelfWidth = layout.maxCol * layout.spacingX + 1.45;
     const shelfDepth = 1.62;
     const shelfThickness = 0.22;
+    const shelfWidth = layout.maxCol * layout.spacingX + 1.45;
     this.shelfHalfWidth = shelfWidth * 0.5;
+    if (this.tableMesh) this.tableMesh.visible = false;
     if (this.pourAnimator) {
       this.pourAnimator.setShelfLayout({
         rows: layout.rows,
@@ -493,23 +747,41 @@ export class SceneManager {
       });
     }
 
+    const layoutKey = `${layout.rows}_${layout.maxCol}_${layout.spacingX.toFixed(2)}`;
+    if (this.shelfGroup && this.lastShelfLayoutKey === layoutKey) {
+      return;
+    }
+
+    this.disposeShelfRack();
+    this.lastShelfLayoutKey = layoutKey;
+
+    const sc = this.currentEnvTheme?.shelfColors || {
+      wood: 0x5c3d28,
+      trim: 0xc99c62,
+      post: 0x3b2618
+    };
+    const shelfTex = getShelfTextures(this.currentEnvTheme?.id || 'kitchen', sc.wood);
+
     const woodMat = new THREE.MeshStandardMaterial({
-      color: sc.wood,
-      roughness: 0.46,
-      metalness: 0.08,
-      envMapIntensity: 0.85
+      color: 0xffffff,
+      map: shelfTex.map,
+      bumpMap: shelfTex.bumpMap,
+      bumpScale: 0.024,
+      roughness: 0.44,
+      metalness: 0.06,
+      envMapIntensity: 0.9
     });
     const trimMat = new THREE.MeshStandardMaterial({
       color: sc.trim,
-      roughness: 0.26,
-      metalness: 0.72,
-      envMapIntensity: 1.35
+      roughness: 0.24,
+      metalness: 0.78,
+      envMapIntensity: 1.45
     });
     const postMat = new THREE.MeshStandardMaterial({
       color: sc.post,
-      roughness: 0.55,
-      metalness: 0.22,
-      envMapIntensity: 0.75
+      roughness: 0.50,
+      metalness: 0.28,
+      envMapIntensity: 0.8
     });
 
     this.shelfMaterials = { wood: woodMat, trim: trimMat, post: postMat };
@@ -517,8 +789,11 @@ export class SceneManager {
     this.shelfGroup.name = 'apothecaryShelfRack';
 
     const plankGeo = new THREE.BoxGeometry(shelfWidth, shelfThickness, shelfDepth);
-    const trimGeo = new THREE.BoxGeometry(shelfWidth + 0.04, 0.055, 0.06);
+    const trimGeo = new THREE.BoxGeometry(shelfWidth + 0.06, 0.06, 0.065);
+    const trimLipGeo = new THREE.BoxGeometry(shelfWidth + 0.08, 0.024, 0.08);
     const railGeo = new THREE.BoxGeometry(shelfWidth - 0.3, 0.08, 0.18);
+    const bracketGeo = new THREE.BoxGeometry(0.11, 0.26, shelfDepth * 0.62);
+    const postOffsetX = shelfWidth * 0.5 - 0.34;
 
     for (let r = 0; r < layout.rows; r++) {
       const rowY = (layout.rows - 1 - r) * layout.rowSpacingY;
@@ -530,19 +805,29 @@ export class SceneManager {
       this.shelfGroup.add(plank);
 
       const trim = new THREE.Mesh(trimGeo, trimMat);
-      trim.position.set(0, rowY - 0.04, shelfDepth * 0.5 + 0.01);
+      trim.position.set(0, rowY - 0.045, shelfDepth * 0.5 + 0.012);
       this.shelfGroup.add(trim);
+
+      const trimLip = new THREE.Mesh(trimLipGeo, trimMat);
+      trimLip.position.set(0, rowY - 0.01, shelfDepth * 0.5 + 0.015);
+      this.shelfGroup.add(trimLip);
 
       const rail = new THREE.Mesh(railGeo, postMat);
       rail.position.set(0, rowY - shelfThickness - 0.04, -0.55);
       this.shelfGroup.add(rail);
+
+      [-postOffsetX, postOffsetX].forEach((bx) => {
+        const bracket = new THREE.Mesh(bracketGeo, trimMat);
+        bracket.position.set(bx, rowY - shelfThickness - 0.11, -0.18);
+        bracket.castShadow = true;
+        this.shelfGroup.add(bracket);
+      });
     }
 
     // Two rear vertical support posts connecting all tiers into one freestanding rack
     const topShelfY = (layout.rows - 1) * layout.rowSpacingY;
     const totalRackHeight = topShelfY + shelfThickness + 0.18;
     const postGeo = new THREE.BoxGeometry(0.16, totalRackHeight, 0.18);
-    const postOffsetX = shelfWidth * 0.5 - 0.34;
     const postCenterY = (topShelfY + 0.18 - shelfThickness) * 0.5;
     const postZ = -shelfDepth * 0.44;
 
@@ -594,6 +879,7 @@ export class SceneManager {
     bottleObj.group.position.copy(pos);
     bottleObj.basePos = pos.clone();
     bottleObj.targetY = pos.y;
+    bottleObj.yVel = 0;
     bottleObj.liquid = liquid;
     bottleObj.index = index;
     bottleObj.isReceivingPour = false;
@@ -713,6 +999,7 @@ export class SceneManager {
     }
 
     this.adjustCamera(layout, isMobile);
+    this.markShadowsDirty();
   }
 
   addExtraBottleVisual(bottlesData, skin = 'classic', options = {}) {
@@ -753,6 +1040,7 @@ export class SceneManager {
     );
     this.bottles.push(newBottle);
     this.adjustCamera(layout, isMobile);
+    this.markShadowsDirty();
   }
 
   adjustCamera(layout, isMobile) {
@@ -796,6 +1084,18 @@ export class SceneManager {
     this.camera.position.set(0, targetY, targetZ);
     this.camera.lookAt(0, lookY, 0);
     this.camera.updateProjectionMatrix();
+
+    // Tighten directional light shadow frustum to active board for sharper shadows & faster fills
+    if (this.lights?.sun?.shadow?.camera) {
+      const sc = this.lights.sun.shadow.camera;
+      const halfW = Math.max(4.5, this.shelfHalfWidth + 2.5);
+      sc.left = -halfW;
+      sc.right = halfW;
+      sc.top = Math.max(6.0, this.maxRowY + 5.5);
+      sc.bottom = -1.5;
+      sc.updateProjectionMatrix();
+      this.markShadowsDirty();
+    }
   }
 
   onWindowResize() {
@@ -805,6 +1105,8 @@ export class SceneManager {
     this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.renderer.transmissionResolutionScale = w < 768 ? 0.5 : 0.75;
+    this.updateCanvasRect();
     this.backgroundManager.updateCoverAspect(this.scene, w, h);
 
     if (this.bottles.length > 0) {
@@ -816,28 +1118,34 @@ export class SceneManager {
       this.shelfHalfWidth = (layout.maxCol * layout.spacingX + 1.45) * 0.5;
       this.buildShelfRack(layout);
 
-      if (!this.pourAnimator || !this.pourAnimator.activeDonor) {
-        this.bottles.forEach((b, idx) => {
-          const p = layout.positions[idx];
-          b.basePos.copy(p);
+      const isPouring = Boolean(this.pourAnimator && this.pourAnimator.activePour);
+      const pouringDonor = this.pourAnimator ? this.pourAnimator.activeDonor : null;
+      this.bottles.forEach((b, idx) => {
+        const p = layout.positions[idx];
+        b.basePos.copy(p);
+        b.targetY = b.index === this.selectedBottleIndex ? p.y + liftH : p.y;
+        if (!isPouring || b !== pouringDonor) {
           b.group.position.x = p.x;
           b.group.position.z = p.z;
-          b.targetY = b.index === this.selectedBottleIndex ? p.y + liftH : p.y;
           b.group.position.y = b.targetY;
-          if (b.contactShadow) {
-            b.contactShadow.position.set(p.x, p.y + 0.012, p.z);
-          }
-          if (b.causticGlow) {
-            b.causticGlow.position.set(p.x, p.y + 0.016, p.z);
-          }
-        });
+        }
+        if (b.contactShadow) {
+          b.contactShadow.position.set(p.x, p.y + 0.012, p.z);
+        }
+        if (b.causticGlow) {
+          b.causticGlow.position.set(p.x, p.y + 0.016, p.z);
+        }
+      });
+      if (isPouring) {
+        this.pourAnimator.syncLayoutAfterResize();
       }
       this.adjustCamera(layout, isMobile);
     }
   }
 
   getBottleAtScreenCoords(clientX, clientY, ignoreIndex = null) {
-    const rect = this.renderer.domElement.getBoundingClientRect();
+    const rect = this.getCanvasRect();
+    if (!rect || rect.width === 0 || rect.height === 0) return null;
     this.mouse.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     this.mouse.y = -((clientY - rect.top) / rect.height) * 2 + 1;
 
@@ -861,6 +1169,7 @@ export class SceneManager {
     const bottle = this.bottles[index];
     if (!bottle) return;
     this.clearHint();
+    this.updateCanvasRect();
     this.draggingBottle = bottle;
     this.selectedBottleIndex = index;
     this.dragPlane.set(new THREE.Vector3(0, 0, 1), -(bottle.basePos.z + 0.55));
@@ -874,7 +1183,8 @@ export class SceneManager {
     const bottle = this.draggingBottle;
     if (!bottle) return;
 
-    const rect = this.renderer.domElement.getBoundingClientRect();
+    const rect = this.getCanvasRect();
+    if (!rect || rect.width === 0 || rect.height === 0) return;
     this.mouse.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     this.mouse.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.mouse, this.camera);
@@ -1023,23 +1333,33 @@ export class SceneManager {
         bottle.colorTargetRing.visible = false;
       }
       this.updateBottleCaustic(bottle, segments);
+      this.markShadowsDirty();
     }
   }
 
   startAnimationLoop() {
-    const clock = new THREE.Clock();
+    const clock = this.animClock;
 
     const animate = () => {
       requestAnimationFrame(animate);
+      if (this.pageHidden) return;
       const dt = Math.min(0.05, clock.getDelta());
       const elapsed = clock.getElapsedTime();
       const lerpFactor = this.reducedMotion ? 1 : (1 - Math.exp(-14 * dt));
 
+      // Drive pour animation strictly BEFORE slosh, clipping planes & render
+      let anyMoved = false;
+      if (this.pourAnimator && this.pourAnimator.update(dt)) {
+        anyMoved = true;
+      }
+
       const pouringDonor = this.pourAnimator ? this.pourAnimator.activeDonor : null;
+      if (this.draggingBottle) anyMoved = true;
 
       // Advance unified bottle shake offsets (never fights the main lerp loop)
       const shakeOffsets = new Map();
       for (let i = this.shakes.length - 1; i >= 0; i--) {
+        anyMoved = true;
         const s = this.shakes[i];
         s.elapsed += dt;
         const progress = Math.min(1, s.elapsed / s.duration);
@@ -1051,8 +1371,11 @@ export class SceneManager {
         }
       }
 
+      let bubbleWriteIdx = 0;
+
       this.bottles.forEach((b) => {
         if (b.popInTimer >= 0) {
+          anyMoved = true;
           b.popInTimer += dt;
           const t = Math.min(1, b.popInTimer / 0.34);
           const c1 = 1.70158;
@@ -1067,7 +1390,10 @@ export class SceneManager {
 
         if (b !== pouringDonor && b !== this.draggingBottle) {
           const shakeX = shakeOffsets.get(b) || 0;
+          let bottleMoved = false;
           if (b.introActive) {
+            anyMoved = true;
+            bottleMoved = true;
             if (b.introDelay > 0) {
               b.introDelay -= dt;
             } else {
@@ -1083,31 +1409,57 @@ export class SceneManager {
               }
             }
           } else {
-            if (shakeX !== 0) {
-              b.group.position.x = b.basePos.x + shakeX;
-            } else {
-              b.group.position.x = THREE.MathUtils.lerp(b.group.position.x, b.basePos.x, lerpFactor);
+            const targetX = b.basePos.x + shakeX;
+            const dx = Math.abs(b.group.position.x - targetX);
+            const dy = Math.abs(b.group.position.y - b.targetY);
+            const dz = Math.abs(b.group.position.z - b.basePos.z);
+            const dr = Math.abs(b.group.rotation.z);
+            const vyAbs = Math.abs(b.yVel || 0);
+            if (dx > 0.0005 || dy > 0.0005 || dz > 0.0005 || dr > 0.0005 || vyAbs > 0.002) {
+              bottleMoved = true;
+              anyMoved = true;
+              if (shakeX !== 0) {
+                b.group.position.x = targetX;
+              } else {
+                b.group.position.x = dx < 0.001 ? b.basePos.x : THREE.MathUtils.lerp(b.group.position.x, b.basePos.x, lerpFactor);
+              }
+              if (this.reducedMotion) {
+                b.group.position.y = b.targetY;
+                b.yVel = 0;
+              } else {
+                // Subtle damped spring for tactile lift/selection overshoot & gentle landing settle
+                const stiffness = 260;
+                const damping = 20;
+                const ay = (b.targetY - b.group.position.y) * stiffness - (b.yVel || 0) * damping;
+                b.yVel = (b.yVel || 0) + ay * dt;
+                b.group.position.y += b.yVel * dt;
+                if (Math.abs(b.group.position.y - b.targetY) < 0.0012 && Math.abs(b.yVel) < 0.006) {
+                  b.group.position.y = b.targetY;
+                  b.yVel = 0;
+                }
+              }
+              b.group.position.z = dz < 0.001 ? b.basePos.z : THREE.MathUtils.lerp(b.group.position.z, b.basePos.z, lerpFactor);
+              b.group.rotation.z = dr < 0.001 ? 0 : THREE.MathUtils.lerp(b.group.rotation.z, 0, lerpFactor);
             }
-            b.group.position.y = THREE.MathUtils.lerp(b.group.position.y, b.targetY, lerpFactor);
-            b.group.position.z = THREE.MathUtils.lerp(b.group.position.z, b.basePos.z, lerpFactor);
-            b.group.rotation.z = THREE.MathUtils.lerp(b.group.rotation.z, 0, lerpFactor);
           }
 
-          if (b.contactShadow) {
-            const liftDiv = this.currentRows >= 2 ? 0.46 : 0.65;
-            const lift = Math.max(0, Math.min(1, (b.group.position.y - b.basePos.y) / liftDiv));
-            b.contactShadow.position.set(b.group.position.x, b.basePos.y + 0.012, b.basePos.z);
-            b.contactShadow.material.opacity = THREE.MathUtils.lerp(0.44, 0.22, lift);
-            const s = THREE.MathUtils.lerp(1.0, 0.84, lift);
-            b.contactShadow.scale.set(s, s, 1);
-          }
-          if (b.causticGlow) {
-            const liftDiv = this.currentRows >= 2 ? 0.46 : 0.65;
-            const lift = Math.max(0, Math.min(1, (b.group.position.y - b.basePos.y) / liftDiv));
-            b.causticGlow.position.set(b.group.position.x, b.basePos.y + 0.016, b.basePos.z);
-            b.causticGlow.material.opacity = (b.causticBaseOpacity || 0) * THREE.MathUtils.lerp(1.0, 0.35, lift);
-            const cs = THREE.MathUtils.lerp(1.0, 0.86, lift);
-            b.causticGlow.scale.set(cs, cs, 1);
+          if (bottleMoved) {
+            if (b.contactShadow) {
+              const liftDiv = this.currentRows >= 2 ? 0.46 : 0.65;
+              const lift = Math.max(0, Math.min(1, (b.group.position.y - b.basePos.y) / liftDiv));
+              b.contactShadow.position.set(b.group.position.x, b.basePos.y + 0.012, b.basePos.z);
+              b.contactShadow.material.opacity = THREE.MathUtils.lerp(0.44, 0.22, lift);
+              const s = THREE.MathUtils.lerp(1.0, 0.84, lift);
+              b.contactShadow.scale.set(s, s, 1);
+            }
+            if (b.causticGlow) {
+              const liftDiv = this.currentRows >= 2 ? 0.46 : 0.65;
+              const lift = Math.max(0, Math.min(1, (b.group.position.y - b.basePos.y) / liftDiv));
+              b.causticGlow.position.set(b.group.position.x, b.basePos.y + 0.016, b.basePos.z);
+              b.causticGlow.material.opacity = (b.causticBaseOpacity || 0) * THREE.MathUtils.lerp(1.0, 0.35, lift);
+              const cs = THREE.MathUtils.lerp(1.0, 0.86, lift);
+              b.causticGlow.scale.set(cs, cs, 1);
+            }
           }
         } else if (b === this.draggingBottle) {
           if (b.contactShadow) {
@@ -1125,15 +1477,65 @@ export class SceneManager {
         // Sloshing gravity-level liquid tilt, reveal transitions & rising micro-bubbles
         b.liquid.updateSloshAndTilt(dt, b.group, b.isReceivingPour);
         b.liquid.updateRevealAnimations(dt);
-        b.liquid.updateBubbles(dt, b.isReceivingPour);
+        b.liquid.updateMysteryShimmer(elapsed, b.index, this.reducedMotion);
+
+        if (!this.reducedMotion && b.colorTargetRing && b.colorTargetRing.visible) {
+          b.colorTargetRing.material.emissiveIntensity = 0.42 + (Math.sin(elapsed * 3.0 + b.index) * 0.5 + 0.5) * 0.42;
+        }
+        if (this.bubbleMesh && b.liquid.updateBubbles(dt, b.isReceivingPour)) {
+          const minY = b.liquid.baseY + 0.06;
+          const maxY = Math.max(minY + 0.08, b.liquid.getSurfaceY(b.liquid.currentFloatLevel) - 0.06);
+          const rotZ = b.group.rotation.z;
+          const particles = b.liquid.bubbleParticles;
+          for (let i = 0; i < particles.length && bubbleWriteIdx < MAX_BUBBLES; i++) {
+            const p = particles[i];
+            const ly = THREE.MathUtils.lerp(minY, maxY, p.phase);
+            const lvl = (ly - b.liquid.baseY) / b.liquid.layerHeight;
+            const r = b.liquid.getRadiusAtLevel(lvl) * p.distFrac;
+            const wobble = Math.sin(p.phase * Math.PI * 4 + i) * 0.04;
+            _localPos.set(Math.cos(p.angle) * r + wobble, ly, Math.sin(p.angle) * r);
+            if (Math.abs(rotZ) > 0.001) {
+              _localPos.applyAxisAngle(_zAxis, rotZ);
+            }
+            _instDummy.position.set(
+              b.group.position.x + _localPos.x,
+              b.group.position.y + _localPos.y,
+              b.group.position.z + _localPos.z
+            );
+            _instDummy.rotation.set(0, 0, 0);
+            _instDummy.scale.setScalar(p.scale * b.group.scale.x);
+            _instDummy.updateMatrix();
+            this.bubbleMesh.setMatrixAt(bubbleWriteIdx++, _instDummy.matrix);
+          }
+        }
 
         if (b.liquid.meniscusMesh && b.liquid.meniscusMesh.visible) {
           b.liquid.meniscusMesh.rotation.y = Math.sin(elapsed * 1.5 + b.index) * 0.05;
         }
       });
 
+      if (this.bubbleMesh) {
+        this.bubbleMesh.count = bubbleWriteIdx;
+        if (bubbleWriteIdx > 0) {
+          this.bubbleMesh.instanceMatrix.needsUpdate = true;
+        }
+      }
+
+      if (this.ambientMotes && this.ambientMotes.visible) {
+        const posAttr = this.ambientMotes.geometry.attributes.position;
+        const arr = posAttr.array;
+        const yOffset = this.maxRowY * 0.35;
+        for (let i = 0; i < this.moteSeeds.length; i++) {
+          const m = this.moteSeeds[i];
+          arr[i * 3] = m.bx + Math.sin(elapsed * m.speedX + m.phase) * m.ampX;
+          arr[i * 3 + 1] = m.by + yOffset + Math.cos(elapsed * m.speedY + m.phase) * m.ampY;
+        }
+        posAttr.needsUpdate = true;
+      }
+
       // Elastic cork-drop bounce animations
       for (let i = this.corkBounces.length - 1; i >= 0; i--) {
+        anyMoved = true;
         const cb = this.corkBounces[i];
         cb.elapsed += dt;
         const t = Math.min(1, cb.elapsed / cb.duration);
@@ -1166,25 +1568,44 @@ export class SceneManager {
         }
       }
 
-      // 3D sparkle burst particles
+      // Instanced 3D sparkle burst particles (single draw call, zero per-burst allocations)
+      let sparkleWriteIdx = 0;
       for (let i = this.sparkles.length - 1; i >= 0; i--) {
         const s = this.sparkles[i];
         s.age += dt;
         if (s.age >= s.life) {
-          this.scene.remove(s.mesh);
-          s.mesh.material.dispose();
           this.sparkles.splice(i, 1);
           continue;
         }
         s.vy -= 6.5 * dt;
-        s.mesh.position.x += s.vx * dt;
-        s.mesh.position.y += s.vy * dt;
-        s.mesh.position.z += s.vz * dt;
-        s.mesh.rotation.x += s.rotSpeed * dt;
-        s.mesh.rotation.y += s.rotSpeed * dt;
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        s.z += s.vz * dt;
+        s.rx += s.rotSpeed * dt;
+        s.ry += s.rotSpeed * dt;
         const fade = 1 - s.age / s.life;
-        s.mesh.material.opacity = fade;
-        s.mesh.scale.setScalar(Math.max(0.01, fade * 1.1));
+        if (this.sparkleMesh && sparkleWriteIdx < MAX_SPARKLES) {
+          _instDummy.position.set(s.x, s.y, s.z);
+          _instDummy.rotation.set(s.rx, s.ry, 0);
+          _instDummy.scale.setScalar(Math.max(0.01, fade * s.baseScale * 1.1));
+          _instDummy.updateMatrix();
+          this.sparkleMesh.setMatrixAt(sparkleWriteIdx, _instDummy.matrix);
+          _instColor.setHex(s.colorHex).multiplyScalar(fade);
+          this.sparkleMesh.setColorAt(sparkleWriteIdx, _instColor);
+          sparkleWriteIdx++;
+        }
+      }
+      if (this.sparkleMesh) {
+        this.sparkleMesh.count = sparkleWriteIdx;
+        if (sparkleWriteIdx > 0) {
+          this.sparkleMesh.instanceMatrix.needsUpdate = true;
+          if (this.sparkleMesh.instanceColor) this.sparkleMesh.instanceColor.needsUpdate = true;
+        }
+      }
+
+      if (anyMoved || this.shadowsDirty) {
+        this.renderer.shadowMap.needsUpdate = true;
+        this.shadowsDirty = false;
       }
 
       this.renderer.render(this.scene, this.camera);
