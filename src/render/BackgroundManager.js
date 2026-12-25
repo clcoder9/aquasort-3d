@@ -78,7 +78,9 @@ export const ENV_THEMES = [
 ];
 
 function processBackgroundImage(image) {
-  const maxWidth = 1920;
+  const viewMax = Math.max(window.innerWidth || 1280, window.innerHeight || 720);
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  const maxWidth = Math.min(1920, Math.max(960, Math.round(viewMax * dpr)));
   const srcW = image.naturalWidth || image.width || 1280;
   const srcH = image.naturalHeight || image.height || 720;
   const scale = srcW > maxWidth ? maxWidth / srcW : 1;
@@ -133,7 +135,7 @@ export class BackgroundManager {
     this.currentThemeIndex = 0;
     this.lastViewportW = window.innerWidth;
     this.lastViewportH = window.innerHeight;
-    this.preload();
+    this.idlePreloadScheduled = false;
   }
 
   loadThemeTexture(theme) {
@@ -164,12 +166,41 @@ export class BackgroundManager {
     return promise;
   }
 
+  scheduleIdlePreload() {
+    if (this.idlePreloadScheduled) return;
+    this.idlePreloadScheduled = true;
+
+    const scheduleNext = () => {
+      const nextTheme = ENV_THEMES.find(
+        (t) => !this.loadedTextures[t.id] && !this.loadingPromises[t.id]
+      );
+      if (!nextTheme) {
+        this.idlePreloadScheduled = false;
+        return;
+      }
+
+      const runLoad = () => {
+        this.loadThemeTexture(nextTheme)
+          .catch((err) => {
+            console.warn(`Could not preload background ${nextTheme.id}:`, err);
+          })
+          .finally(() => {
+            scheduleNext();
+          });
+      };
+
+      if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(runLoad, { timeout: 2000 });
+      } else {
+        setTimeout(runLoad, 1200);
+      }
+    };
+
+    scheduleNext();
+  }
+
   preload() {
-    ENV_THEMES.forEach((theme) => {
-      this.loadThemeTexture(theme).catch((err) => {
-        console.warn(`Could not preload background ${theme.id}:`, err);
-      });
-    });
+    this.scheduleIdlePreload();
   }
 
   updateCoverAspect(scene, viewportW, viewportH) {
@@ -208,12 +239,14 @@ export class BackgroundManager {
 
     if (this.loadedTextures[theme.id]) {
       applyTexture(this.loadedTextures[theme.id]);
+      this.scheduleIdlePreload();
     } else {
       this.loadThemeTexture(theme)
         .then((tex) => {
           if (ENV_THEMES[this.currentThemeIndex].id === theme.id) {
             applyTexture(tex);
           }
+          this.scheduleIdlePreload();
         })
         .catch((err) => {
           console.warn(`Could not load background ${theme.id}:`, err);

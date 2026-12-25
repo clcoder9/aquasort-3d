@@ -7,6 +7,7 @@ class SoundManager {
     this.enabled = true;
     this.isMuted = false;
     this.activePourNodes = null;
+    this.noiseBuffer = null;
 
     try {
       this.isMuted = localStorage.getItem('aquasort_muted') === '1';
@@ -22,9 +23,32 @@ class SoundManager {
         this.ctx = new AudioCtx();
       }
     }
+    if (this.ctx && !this.noiseBuffer) {
+      this.noiseBuffer = this._createNoiseBuffer();
+    }
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume();
     }
+  }
+
+  _createNoiseBuffer() {
+    if (!this.ctx) return null;
+    const bufferSize = Math.ceil(this.ctx.sampleRate * 2.0);
+    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * 0.3;
+    }
+    return buffer;
+  }
+
+  _disconnectPourNodes(nodes) {
+    nodes.noise.onended = null;
+    try { nodes.noise.disconnect(); } catch (e) {}
+    try { nodes.bandpass.disconnect(); } catch (e) {}
+    try { nodes.noiseGain.disconnect(); } catch (e) {}
+    try { nodes.glugOsc.disconnect(); } catch (e) {}
+    try { nodes.glugGain.disconnect(); } catch (e) {}
   }
 
   toggleSound() {
@@ -42,13 +66,16 @@ class SoundManager {
 
   stopPourSound() {
     if (!this.activePourNodes) return;
-    try {
-      this.activePourNodes.noise.stop();
-    } catch (e) {}
-    try {
-      this.activePourNodes.glugOsc.stop();
-    } catch (e) {}
+    const nodes = this.activePourNodes;
     this.activePourNodes = null;
+    nodes.noise.onended = null;
+    try {
+      nodes.noise.stop();
+    } catch (e) {}
+    try {
+      nodes.glugOsc.stop();
+    } catch (e) {}
+    this._disconnectPourNodes(nodes);
   }
 
   // Soft glass clink when selecting or tapping a bottle
@@ -87,15 +114,13 @@ class SoundManager {
     const t = this.ctx.currentTime;
 
     // Filtered noise for water splash covering the full pour duration
-    const bufferSize = Math.ceil(this.ctx.sampleRate * safeDuration);
-    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = (Math.random() * 2 - 1) * 0.3;
+    if (!this.noiseBuffer) {
+      this.noiseBuffer = this._createNoiseBuffer();
     }
 
     const noise = this.ctx.createBufferSource();
-    noise.buffer = buffer;
+    noise.buffer = this.noiseBuffer;
+    noise.loop = true;
 
     const bandpass = this.ctx.createBiquadFilter();
     bandpass.type = 'bandpass';
@@ -126,11 +151,12 @@ class SoundManager {
     glugOsc.connect(glugGain);
     glugGain.connect(this.ctx.destination);
 
-    this.activePourNodes = { noise, glugOsc };
+    const nodes = { noise, bandpass, noiseGain, glugOsc, glugGain };
+    this.activePourNodes = nodes;
     noise.onended = () => {
-      if (this.activePourNodes && this.activePourNodes.noise === noise) {
-        this.activePourNodes = null;
-      }
+      if (this.activePourNodes !== nodes) return;
+      this.activePourNodes = null;
+      this._disconnectPourNodes(nodes);
     };
 
     noise.start(t);

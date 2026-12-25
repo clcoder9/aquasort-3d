@@ -246,6 +246,7 @@ export class LevelGenerator {
     let bottles = null;
     let lockedBottles = [];
     let colorTargets = {};
+    let verifiedSolution = null;
     const maxAttempts = (config.colorCount <= 5 || config.lockedCount > 0 || config.colorTargetCount > 0) ? 28 : 12;
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -283,7 +284,7 @@ export class LevelGenerator {
         candidate.push([]);
       }
 
-      if (attempt < maxAttempts - 1 && (this.isStateSolved(candidate, config.capacity) || hasSolvedBottle())) {
+      if (this.isStateSolved(candidate, config.capacity) || hasSolvedBottle()) {
         continue;
       }
 
@@ -291,7 +292,7 @@ export class LevelGenerator {
       let candidateLocked = [];
       if (config.lockedCount > 0) {
         candidateLocked = this.chooseLockedBottle(candidate, config.capacity, rng);
-        if (candidateLocked.length === 0 && attempt < maxAttempts - 1) {
+        if (candidateLocked.length === 0) {
           continue;
         }
       }
@@ -309,7 +310,7 @@ export class LevelGenerator {
 
       // Verify solvability for ALL generated boards using heuristic best-first search
       const solution = this.solve(candidate, config.capacity, 10000, candidateLocked, candidateColorTargets);
-      if ((!solution || solution.length === 0) && attempt < maxAttempts - 1) {
+      if (!solution || solution.length === 0) {
         continue;
       }
 
@@ -332,12 +333,200 @@ export class LevelGenerator {
       bottles = candidate;
       lockedBottles = candidateLocked;
       colorTargets = candidateColorTargets;
+      verifiedSolution = solution;
       break;
     }
 
+    // Deterministic reverse-shuffle fallback guaranteeing 100% solvable generation
     if (!bottles) {
-      bottles = Array.from({ length: config.emptyCount }, () => []);
+      const maxFallbackAttempts = 8;
+      let lastFallback = null;
+
+      for (let fb = 0; fb < maxFallbackAttempts; fb++) {
+        const rng = mulberry32((seedBase + 0x9e3779b9 + fb * 104729) >>> 0);
+        const poolSize = config.colorCount <= 8
+          ? Math.min(palette.length, 8)
+          : Math.min(palette.length, Math.max(12, config.colorCount));
+        const corePool = palette.slice(0, poolSize);
+        const selectedColors = fisherYatesShuffle(corePool, rng).slice(0, config.colorCount);
+
+        const candidate = [];
+        for (let i = 0; i < config.colorCount; i++) {
+          const color = selectedColors[i];
+          const fullBottle = [];
+          for (let s = 0; s < config.capacity; s++) {
+            fullBottle.push({
+              colorId: color.id,
+              name: color.name,
+              hex: color.hex,
+              emissive: color.emissive,
+              isMystery: false,
+              isRevealed: true
+            });
+          }
+          candidate.push(fullBottle);
+        }
+        for (let e = 0; e < config.emptyCount; e++) {
+          candidate.push([]);
+        }
+
+        const candidateColorTargets = {};
+        let targetBottleIdx = -1;
+        let targetColorId = -1;
+        if (config.colorTargetCount > 0 && config.emptyCount > 0) {
+          targetBottleIdx = config.colorCount;
+          const targetColor = selectedColors[0];
+          targetColorId = targetColor.id;
+          candidateColorTargets[targetBottleIdx] = {
+            colorId: targetColor.id,
+            name: targetColor.name,
+            hex: targetColor.hex
+          };
+        }
+
+        // Perform valid reverse-moves whose inverse moves are strictly legal forward pours
+        const minSteps = Math.max(config.colorCount * 2, 6);
+        const targetSteps = Math.max(minSteps, config.colorCount * 5 - fb * Math.ceil(config.colorCount * 0.5));
+        const reverseMoves = [];
+        let lastMove = null;
+
+        const collectReverseMoves = (onlyFromSolved = false) => {
+          const moves = [];
+          for (let from = 0; from < candidate.length; from++) {
+            const fromBottle = candidate[from];
+            if (fromBottle.length === 0) continue;
+            if (onlyFromSolved) {
+              const isSolvedBottle = fromBottle.length === config.capacity &&
+                fromBottle.every((s) => s.colorId === fromBottle[0].colorId);
+              if (!isSolvedBottle) continue;
+            }
+            const topColor = fromBottle[fromBottle.length - 1].colorId;
+            let run = 1;
+            for (let k = fromBottle.length - 2; k >= 0; k--) {
+              if (fromBottle[k].colorId === topColor) run++;
+              else break;
+            }
+            // Only pour u < run when mixing on top of another color so undoing in forward play is legal
+            const maxFromRun = (run === fromBottle.length)
+              ? Math.min(run, Math.max(1, config.capacity - 1))
+              : run - 1;
+            if (maxFromRun <= 0) continue;
+
+            for (let to = 0; to < candidate.length; to++) {
+              if (from === to) continue;
+              const toBottle = candidate[to];
+              if (toBottle.length >= config.capacity) continue;
+              if (to === targetBottleIdx && topColor !== targetColorId) continue;
+              const space = config.capacity - toBottle.length;
+              const maxUnits = Math.min(maxFromRun, space);
+              if (maxUnits <= 0) continue;
+              const isUndo = lastMove !== null && from === lastMove.to && to === lastMove.from;
+              moves.push({ from, to, maxUnits, isUndo });
+            }
+          }
+          const nonUndo = moves.filter((m) => !m.isUndo);
+          return nonUndo.length > 0 ? nonUndo : moves;
+        };
+
+        const applyReverseMove = (choice) => {
+          const count = 1 + Math.floor(rng() * choice.maxUnits);
+          for (let u = 0; u < count; u++) {
+            candidate[choice.to].push(candidate[choice.from].pop());
+          }
+          const move = { from: choice.from, to: choice.to, count };
+          reverseMoves.push(move);
+          lastMove = move;
+        };
+
+        for (let step = 0; step < targetSteps; step++) {
+          const options = collectReverseMoves(false);
+          if (options.length === 0) break;
+          applyReverseMove(options[Math.floor(rng() * options.length)]);
+        }
+
+        // Ensure no bottle stays completely solved if a valid reverse move can break it up
+        for (let extra = 0; extra < config.colorCount * 2; extra++) {
+          const solvedOptions = collectReverseMoves(true);
+          if (solvedOptions.length === 0) break;
+          applyReverseMove(solvedOptions[Math.floor(rng() * solvedOptions.length)]);
+        }
+
+        if (this.isStateSolved(candidate, config.capacity)) {
+          continue;
+        }
+
+        let candidateLocked = [];
+        if (config.lockedCount > 0) {
+          candidateLocked = this.chooseLockedBottle(candidate, config.capacity, rng);
+          if (candidateLocked.length === 0) {
+            continue;
+          }
+        }
+
+        const solution = this.solve(candidate, config.capacity, 25000, candidateLocked, candidateColorTargets);
+        const forwardFallback = reverseMoves
+          .slice()
+          .reverse()
+          .map((m) => ({ from: m.to, to: m.from, count: m.count }));
+
+        if (config.lockedCount === 0) {
+          lastFallback = {
+            candidate,
+            candidateLocked,
+            candidateColorTargets,
+            solution: (solution && solution.length > 0) ? solution : forwardFallback,
+            rng
+          };
+        }
+
+        if (!solution || solution.length === 0) {
+          continue;
+        }
+
+        lastFallback = {
+          candidate,
+          candidateLocked,
+          candidateColorTargets,
+          solution,
+          rng
+        };
+        break;
+      }
+
+      if (lastFallback) {
+        const { candidate, candidateLocked, candidateColorTargets, solution, rng } = lastFallback;
+        // Apply mystery layers AFTER verifying solvability (top layer always revealed)
+        if (config.mysteryMax > 0) {
+          for (let b = 0; b < candidate.length; b++) {
+            const bottle = candidate[b];
+            if (bottle.length >= 3) {
+              const layersToHide = Math.min(config.mysteryMax, bottle.length - 1);
+              for (let m = 0; m < layersToHide; m++) {
+                if (rng() < 0.8) {
+                  bottle[m].isMystery = true;
+                  bottle[m].isRevealed = false;
+                }
+              }
+            }
+          }
+        }
+        bottles = candidate;
+        lockedBottles = candidateLocked;
+        colorTargets = candidateColorTargets;
+        verifiedSolution = solution;
+      } else {
+        bottles = Array.from({ length: config.emptyCount }, () => []);
+      }
     }
+
+    const parMoves = (verifiedSolution && verifiedSolution.length > 0)
+      ? Math.max(verifiedSolution.length, Math.round(verifiedSolution.length * 1.15) + config.mysteryMax * 2)
+      : Math.round(
+          config.colorCount * (config.capacity === 5 ? 4.5 : 3.5) +
+          config.mysteryMax * 2 +
+          config.lockedCount * 2 +
+          (config.colorTargetCount || 0) * 2
+        );
 
     return {
       levelNum: config.levelNum || 1,
@@ -347,12 +536,7 @@ export class LevelGenerator {
       colorTargets,
       capacity: config.capacity,
       initialState: JSON.parse(JSON.stringify(bottles)),
-      parMoves: Math.round(
-        config.colorCount * (config.capacity === 5 ? 4.5 : 3.5) +
-        config.mysteryMax * 2 +
-        config.lockedCount * 2 +
-        (config.colorTargetCount || 0) * 2
-      )
+      parMoves
     };
   }
 
@@ -495,18 +679,24 @@ export class LevelGenerator {
       }
     }
 
-    const initialLocked = Array.isArray(lockedIndices)
-      ? lockedIndices.filter((i) => i >= 0 && i < bottles.length)
-      : [...lockedIndices];
+    let initialLockedMask = 0;
+    if (lockedIndices) {
+      for (const idx of lockedIndices) {
+        if (idx >= 0 && idx < bottles.length && idx < 30) {
+          initialLockedMask |= (1 << idx);
+        }
+      }
+    }
 
-    const serializeState = (sState, hiddenMasks, locked) => {
-      const lockedSet = new Set(locked);
-      return sState.map((b, idx) => {
-        const lockPrefix = lockedSet.has(idx) ? 'L' : '';
+    const serializeState = (sState, hiddenMasks, lockedMask) => {
+      const parts = new Array(sState.length);
+      for (let idx = 0; idx < sState.length; idx++) {
+        const lockPrefix = (lockedMask & (1 << idx)) !== 0 ? 'L' : '';
         const mysteryPrefix = hiddenMasks[idx] !== 0 ? `M${hiddenMasks[idx]}:` : '';
         const targetPrefix = targetColors[idx] !== -1 ? `T${targetColors[idx]}:` : '';
-        return `${lockPrefix}${mysteryPrefix}${targetPrefix}${b.join(',')}`;
-      }).sort().join('|');
+        parts[idx] = `${lockPrefix}${mysteryPrefix}${targetPrefix}${sState[idx].join(',')}`;
+      }
+      return parts.sort().join('|');
     };
 
     const isSimpleSolved = (sState, hiddenMasks) => {
@@ -524,8 +714,13 @@ export class LevelGenerator {
       return true;
     };
 
-    const scoreState = (sState, hiddenMasks, locked, depth) => {
-      let score = locked.length * 10 + depth * 0.25;
+    const scoreState = (sState, hiddenMasks, lockedMask, depth) => {
+      let score = depth * 0.25;
+      let lm = lockedMask;
+      while (lm !== 0) {
+        score += 10;
+        lm &= lm - 1;
+      }
       for (let idx = 0; idx < sState.length; idx++) {
         const b = sState[idx];
         let mask = hiddenMasks[idx];
@@ -564,29 +759,35 @@ export class LevelGenerator {
 
     const heap = new MinHeap();
     heap.push({
-      priority: scoreState(initialState, initialHiddenMasks, initialLocked, 0),
+      priority: scoreState(initialState, initialHiddenMasks, initialLockedMask, 0),
       state: initialState,
       hiddenMasks: initialHiddenMasks,
-      locked: initialLocked,
-      path: []
+      lockedMask: initialLockedMask,
+      node: null,
+      depth: 0
     });
     const visited = new Set();
-    visited.add(serializeState(initialState, initialHiddenMasks, initialLocked));
+    visited.add(serializeState(initialState, initialHiddenMasks, initialLockedMask));
 
     let count = 0;
 
     while (heap.size > 0 && count < maxExplored) {
       count++;
-      const { state, hiddenMasks, locked, path } = heap.pop();
+      const { state, hiddenMasks, lockedMask, node, depth } = heap.pop();
 
       if (isSimpleSolved(state, hiddenMasks)) {
+        const path = [];
+        let cur = node;
+        while (cur !== null) {
+          path.push({ from: cur.from, to: cur.to, count: cur.count });
+          cur = cur.prev;
+        }
+        path.reverse();
         return path;
       }
 
-      const lockedSet = new Set(locked);
-
       for (let i = 0; i < state.length; i++) {
-        if (lockedSet.has(i)) continue;
+        if ((lockedMask & (1 << i)) !== 0) continue;
         const fromBottle = state[i];
         if (fromBottle.length === 0) continue;
 
@@ -606,8 +807,10 @@ export class LevelGenerator {
           else break;
         }
 
+        let pouredIntoPlainEmpty = false;
+
         for (let j = 0; j < state.length; j++) {
-          if (i === j || lockedSet.has(j)) continue;
+          if (i === j || (lockedMask & (1 << j)) !== 0) continue;
           const toBottle = state[j];
 
           if (targetColors[j] !== -1 && targetColors[j] !== topColor) {
@@ -621,16 +824,23 @@ export class LevelGenerator {
               if (toBottle.length === 0 && consecutive === fromBottle.length && !movesIntoOwnTarget) {
                 continue;
               }
+              if (toBottle.length === 0 && targetColors[j] === -1) {
+                if (pouredIntoPlainEmpty) continue;
+                pouredIntoPlainEmpty = true;
+              }
 
               const space = capacity - toBottle.length;
               const unitsToMove = Math.min(consecutive, space);
 
-              const nextState = state.map((b) => [...b]);
-              const nextHiddenMasks = [...hiddenMasks];
+              const nextState = state.slice();
+              nextState[i] = fromBottle.slice(0, fromBottle.length - unitsToMove);
+              const nextTo = toBottle.slice();
               for (let u = 0; u < unitsToMove; u++) {
-                nextState[i].pop();
-                nextState[j].push(topColor);
+                nextTo.push(topColor);
               }
+              nextState[j] = nextTo;
+
+              const nextHiddenMasks = hiddenMasks.slice();
               if (nextState[i].length > 0) {
                 nextHiddenMasks[i] &= ~(1 << (nextState[i].length - 1));
               }
@@ -639,18 +849,19 @@ export class LevelGenerator {
                 nextHiddenMasks[j] === 0 &&
                 nextState[j].length === capacity &&
                 nextState[j].every((c) => c === topColor);
-              const nextLocked = (completedTarget && locked.length > 0) ? [] : locked;
+              const nextLockedMask = (completedTarget && lockedMask !== 0) ? 0 : lockedMask;
 
-              const key = serializeState(nextState, nextHiddenMasks, nextLocked);
+              const key = serializeState(nextState, nextHiddenMasks, nextLockedMask);
               if (!visited.has(key)) {
                 visited.add(key);
-                const nextDepth = path.length + 1;
+                const nextDepth = depth + 1;
                 heap.push({
-                  priority: scoreState(nextState, nextHiddenMasks, nextLocked, nextDepth),
+                  priority: scoreState(nextState, nextHiddenMasks, nextLockedMask, nextDepth),
                   state: nextState,
                   hiddenMasks: nextHiddenMasks,
-                  locked: nextLocked,
-                  path: [...path, { from: i, to: j, count: unitsToMove }]
+                  lockedMask: nextLockedMask,
+                  node: { prev: node, from: i, to: j, count: unitsToMove, depth: nextDepth },
+                  depth: nextDepth
                 });
               }
             }

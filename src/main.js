@@ -54,6 +54,8 @@ class AquaSortGame {
 
     // Blitz countdown state
     this.blitzTimerId = null;
+    this.blitzNextTimer = null;
+    this.victoryModalTimer = null;
     this.blitzTimeLeft = 0;
     this.blitzGameOver = false;
 
@@ -128,6 +130,7 @@ class AquaSortGame {
       this.uiManager.setBlitzTimer(this.blitzTimeLeft);
       if (this.blitzTimeLeft <= 0) {
         this.stopBlitzTimer();
+        this.clearPendingTimers();
         this.blitzGameOver = true;
         this.cancelAutoSolve();
         this.sceneManager.pourAnimator.cancel();
@@ -139,6 +142,17 @@ class AquaSortGame {
         this.uiManager.showBlitzSummary(this.gameState.blitzScore, this.gameState.blitzBestScore);
       }
     }, 1000);
+  }
+
+  clearPendingTimers() {
+    if (this.blitzNextTimer) {
+      clearTimeout(this.blitzNextTimer);
+      this.blitzNextTimer = null;
+    }
+    if (this.victoryModalTimer) {
+      clearTimeout(this.victoryModalTimer);
+      this.victoryModalTimer = null;
+    }
   }
 
   cancelAutoSolve() {
@@ -189,6 +203,7 @@ class AquaSortGame {
   }
 
   loadLevel(levelNum) {
+    this.clearPendingTimers();
     this.cancelAutoSolve();
     this.stopBlitzTimer();
     this.queuedClicks = [];
@@ -202,6 +217,7 @@ class AquaSortGame {
   }
 
   startDailyChallenge() {
+    this.clearPendingTimers();
     this.cancelAutoSolve();
     this.stopBlitzTimer();
     this.queuedClicks = [];
@@ -217,6 +233,7 @@ class AquaSortGame {
   }
 
   startBlitzMode() {
+    this.clearPendingTimers();
     this.cancelAutoSolve();
     this.queuedClicks = [];
     this.pendingSkinChange = null;
@@ -231,6 +248,7 @@ class AquaSortGame {
   }
 
   startSpecialChallenge(mode, stage = 0) {
+    this.clearPendingTimers();
     this.cancelAutoSolve();
     this.stopBlitzTimer();
     this.queuedClicks = [];
@@ -267,6 +285,7 @@ class AquaSortGame {
   }
 
   restartLevel() {
+    this.clearPendingTimers();
     this.cancelAutoSolve();
     this.queuedClicks = [];
     this.pendingSkinChange = null;
@@ -317,6 +336,7 @@ class AquaSortGame {
 
     const onPointerDown = (e) => {
       if (this.isAutoSolving || this.gameState.isLevelWon) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       const { x, y } = getCoords(e);
       if (x === undefined || y === undefined) return;
 
@@ -330,7 +350,16 @@ class AquaSortGame {
         return;
       }
 
-      if (hitIndex === null) return;
+      if (this.dragState) return;
+      this.queuedClicks = [];
+
+      if (hitIndex === null) {
+        if (this.gameState.selectedBottleIndex !== null) {
+          this.gameState.selectedBottleIndex = null;
+          this.sceneManager.setSelectedBottle(null);
+        }
+        return;
+      }
 
       const bottleData = this.gameState.bottles[hitIndex];
       const canStartDrag =
@@ -339,6 +368,7 @@ class AquaSortGame {
         !this.gameState.isBottleComplete(bottleData);
 
       this.dragState = {
+        pointerId: e.pointerId,
         index: hitIndex,
         startX: x,
         startY: y,
@@ -348,13 +378,17 @@ class AquaSortGame {
     };
 
     const onPointerMove = (e) => {
-      if (!this.dragState || this.gameState.isPouring || this.isAutoSolving) return;
+      if (!this.dragState || e.pointerId !== this.dragState.pointerId || this.gameState.isPouring || this.isAutoSolving) return;
       const { x, y } = getCoords(e);
       if (x === undefined || y === undefined) return;
 
       const dist = Math.hypot(x - this.dragState.startX, y - this.dragState.startY);
       if (!this.dragState.isDragging && this.dragState.canStartDrag && dist > 14) {
         this.dragState.isDragging = true;
+        if (this.gameState.selectedBottleIndex !== null && this.gameState.selectedBottleIndex !== this.dragState.index) {
+          this.gameState.selectedBottleIndex = null;
+          this.sceneManager.setSelectedBottle(null);
+        }
         this.sceneManager.startDragBottle(this.dragState.index);
       }
 
@@ -366,7 +400,7 @@ class AquaSortGame {
     };
 
     const onPointerUp = (e) => {
-      if (!this.dragState) return;
+      if (!this.dragState || e.pointerId !== this.dragState.pointerId) return;
       const state = this.dragState;
       this.dragState = null;
 
@@ -387,6 +421,7 @@ class AquaSortGame {
           }
         } else {
           this.sceneManager.endDragBottle(false);
+          this.gameState.selectedBottleIndex = null;
           if (targetIdx !== null && this.gameState.lockedBottles.has(targetIdx)) {
             this.handleLockedFeedback(targetIdx);
           }
@@ -484,14 +519,20 @@ class AquaSortGame {
     } else if (res.action === 'pour') {
       this.executePourAnimation(res);
     }
+
+    return res.action;
   }
 
   drainQueuedClick() {
-    if (this.gameState.isPouring || this.gameState.isLevelWon || this.isAutoSolving) return;
-    if (this.queuedClicks.length === 0) return;
-    const nextIdx = this.queuedClicks.shift();
-    if (nextIdx >= 0 && nextIdx < this.gameState.bottles.length) {
-      this.processBottleInteraction(nextIdx);
+    while (!this.gameState.isPouring && !this.gameState.isLevelWon && !this.isAutoSolving && this.queuedClicks.length > 0) {
+      const nextIdx = this.queuedClicks.shift();
+      if (nextIdx >= 0 && nextIdx < this.gameState.bottles.length) {
+        const action = this.processBottleInteraction(nextIdx);
+        if (action === 'invalid' || action === 'locked') {
+          this.queuedClicks = [];
+          break;
+        }
+      }
     }
   }
 
@@ -594,7 +635,9 @@ class AquaSortGame {
             this.blitzTimeLeft += 15;
             this.uiManager.setBlitzTimer(this.blitzTimeLeft);
             this.uiManager.showToast(`⚡ Board Cleared! +15s • Score: ${this.gameState.blitzScore}`, 1600);
-            setTimeout(() => {
+            if (this.blitzNextTimer) clearTimeout(this.blitzNextTimer);
+            this.blitzNextTimer = setTimeout(() => {
+              this.blitzNextTimer = null;
               if (this.gameState.gameMode === 'blitz' && !this.blitzGameOver) {
                 this.gameState.startChallengeMode('blitz', this.gameState.blitzStage + 1);
                 this.sceneManager.setupBoard(this.gameState.bottles, this.gameState.selectedSkin, this.getBoardOptions());
@@ -603,7 +646,9 @@ class AquaSortGame {
             }, 650);
           } else {
             const stars = this.gameState.calculateStars();
-            setTimeout(() => {
+            if (this.victoryModalTimer) clearTimeout(this.victoryModalTimer);
+            this.victoryModalTimer = setTimeout(() => {
+              this.victoryModalTimer = null;
               if (this.gameState.isLevelWon) {
                 this.uiManager.showVictory(stars);
               }
@@ -632,6 +677,7 @@ class AquaSortGame {
       this.haptic.tap();
       this.sceneManager.updateBottleLiquid(undoneMove.from, this.gameState.bottles[undoneMove.from]);
       this.sceneManager.updateBottleLiquid(undoneMove.to, this.gameState.bottles[undoneMove.to]);
+      this.sceneManager.updateColorTargets(this.gameState.bottleColorTargets);
       if (undoneMove.unlockedBottles && undoneMove.unlockedBottles.length > 0) {
         undoneMove.unlockedBottles.forEach((idx) => this.sceneManager.setBottleLocked(idx, true));
       }
@@ -675,8 +721,11 @@ class AquaSortGame {
     } else {
       this.sound.playError();
       this.haptic.error();
-      this.uiManager.showToast('No forward move found — try Undo, +1 Bottle, or Restart!');
-      this.uiManager.openModal(this.uiManager.modalGiveUp);
+      if (this.uiManager.openGiveUpModal) {
+        this.uiManager.openGiveUpModal('No forward move found — try Undo, +1 Bottle, or Restart!');
+      } else {
+        this.uiManager.openModal(this.uiManager.modalGiveUp);
+      }
     }
   }
 
@@ -730,7 +779,7 @@ class AquaSortGame {
   }
 
   handleSkipLevel() {
-    if (this.gameState.gameMode !== 'campaign') return;
+    if (this.gameState.gameMode !== 'campaign' || this.gameState.currentLevel >= 1000) return;
     this.cancelAutoSolve();
     this.gameState.skipLevel();
     this.loadLevel(this.gameState.currentLevel);

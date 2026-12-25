@@ -82,6 +82,7 @@ export class UIManager {
     this.elBtnNextLevel = document.getElementById('btn-next-level');
     this.elBtnReplayLevel = document.getElementById('btn-replay-level');
     this.elBtnGiveUpSkip = document.getElementById('btn-giveup-skip');
+    this.elGiveUpMessage = this.modalGiveUp.querySelector('.modal-body p');
 
     this.elLevelGrid = document.getElementById('level-grid-container');
     this.elPaginationLabel = document.getElementById('pagination-label');
@@ -90,6 +91,7 @@ export class UIManager {
     this.elDailyDate = document.getElementById('daily-date-label');
     this.elDailyStreak = document.getElementById('daily-streak-display');
     this.elDailyStreakPips = document.getElementById('daily-streak-pips');
+    this.elBtnStartDaily = document.getElementById('btn-start-daily');
     this.elBlitzBest = document.getElementById('blitz-best-label');
   }
 
@@ -135,7 +137,7 @@ export class UIManager {
 
     document.getElementById('btn-give-up').addEventListener('click', () => {
       this.sound.playSelect();
-      this.openModal(this.modalGiveUp);
+      this.openGiveUpModal();
     });
 
     if (this.elBtnQuickFinish) {
@@ -254,6 +256,14 @@ export class UIManager {
       this.elBtnGiveUpSkip.style.display = this.state.gameMode === 'campaign' ? '' : 'none';
     }
     if (modal && !modal.open) modal.showModal();
+  }
+
+  openGiveUpModal(customMessage) {
+    if (this.elGiveUpMessage) {
+      this.elGiveUpMessage.textContent = customMessage
+        || 'Every level is 100% mathematically solvable, but sometimes a fresh perspective helps!';
+    }
+    this.openModal(this.modalGiveUp);
   }
 
   closeModal(modal) {
@@ -579,7 +589,10 @@ export class UIManager {
         : (skin.req > 0 ? Math.min(100, Math.round((this.state.totalStars / skin.req) * 100)) : 100);
       const lockText = skin.reqLabel || `⭐ ${this.state.totalStars} / ${skin.req}`;
 
-      const card = document.createElement('div');
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.disabled = !isUnlocked;
+      card.setAttribute('aria-pressed', String(isSelected));
       card.className = `unlock-card ${isSelected ? 'selected' : ''} ${!isUnlocked ? 'locked' : ''}`;
       card.innerHTML = `
         <div class="shop-svg-preview">${SKIN_SVGS[skin.id] || ''}</div>
@@ -627,7 +640,10 @@ export class UIManager {
         .map((c) => `<span class="theme-swatch" style="background:${c.hex}" title="${c.name}"></span>`)
         .join('');
 
-      const card = document.createElement('div');
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.disabled = !isUnlocked;
+      card.setAttribute('aria-pressed', String(isSelected));
       card.className = `unlock-card ${isSelected ? 'selected' : ''} ${!isUnlocked ? 'locked' : ''}`;
       card.innerHTML = `
         <div class="theme-swatches">${swatches}</div>
@@ -663,6 +679,17 @@ export class UIManager {
     }
     if (this.elBlitzBest) {
       this.elBlitzBest.textContent = `Best: ${this.state.blitzBestScore} Solved`;
+    }
+    const dateKey = this.state.getTodayDateKey
+      ? this.state.getTodayDateKey()
+      : `${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, '0')}${String(today.getDate()).padStart(2, '0')}`;
+    const completedToday = this.state.isDailyCompletedToday
+      ? this.state.isDailyCompletedToday(dateKey)
+      : (this.state.lastDailyDate === dateKey);
+    if (this.elBtnStartDaily) {
+      this.elBtnStartDaily.textContent = completedToday
+        ? '✓ Completed Today — Replay Challenge'
+        : "📅 Play Today's Challenge";
     }
     this.openModal(this.modalDaily);
   }

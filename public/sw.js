@@ -1,14 +1,11 @@
-const CACHE_NAME = 'aquasort-3d-v4';
+const CACHE_NAME = 'aquasort-3d-v5';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
   './manifest.webmanifest',
   './favicon.png',
   './icons/icon-192.png',
-  './icons/icon-512.png',
-  './backgrounds/bg_kitchen.jpg',
-  './backgrounds/bg_zen.jpg',
-  './backgrounds/bg_greenhouse.jpg'
+  './icons/icon-512.png'
 ];
 
 self.addEventListener('install', (event) => {
@@ -61,7 +58,7 @@ self.addEventListener('fetch', (event) => {
     caches.match(event.request).then((cachedResponse) => {
       if (cachedResponse) {
         fetch(event.request).then((networkResponse) => {
-          if (networkResponse && networkResponse.status === 200) {
+          if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
             caches.open(CACHE_NAME).then((cache) => cache.put(event.request, networkResponse));
           }
         }).catch(() => {});

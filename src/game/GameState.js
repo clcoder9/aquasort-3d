@@ -64,6 +64,15 @@ export class GameState {
     this.loadProgress();
   }
 
+  getTodayDateKey() {
+    const today = new Date();
+    return `${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, '0')}${String(today.getDate()).padStart(2, '0')}`;
+  }
+
+  isDailyCompletedToday(dateKey = this.getTodayDateKey()) {
+    return Boolean(dateKey && this.lastDailyDate === dateKey);
+  }
+
   loadProgress() {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -82,6 +91,7 @@ export class GameState {
         this.dailyStreak = data.dailyStreak || 0;
         this.dailyBonusStars = data.dailyBonusStars || 0;
         this.lastDailyDate = data.lastDailyDate || null;
+        this.dailyCompleted = this.isDailyCompletedToday();
         this.blitzBestScore = data.blitzBestScore || 0;
         this.calculateTotalStars();
       }
@@ -195,6 +205,7 @@ export class GameState {
     this.gameMode = 'daily';
     this.isDailyMode = true;
     this.dailyDate = dateString;
+    this.dailyCompleted = this.isDailyCompletedToday(dateString);
     this.lastDailyBonusEarned = false;
     const generated = LevelGenerator.generateDaily(dateString, this.selectedTheme);
 
@@ -354,7 +365,7 @@ export class GameState {
         hasPartialBottle = true;
       }
     }
-    return hasPartialBottle;
+    return hasPartialBottle && this.hasAnyLegalMove();
   }
 
   /**
@@ -572,7 +583,6 @@ export class GameState {
         this.blitzBestScore = this.blitzScore;
       }
     } else if (this.isDailyMode) {
-      this.dailyCompleted = true;
       this.lastDailyBonusEarned = false;
       if (this.lastDailyDate !== this.dailyDate) {
         const yesterdayKey = getPreviousDateKey(this.dailyDate);
@@ -585,6 +595,7 @@ export class GameState {
         this.dailyBonusStars += 3;
         this.lastDailyBonusEarned = true;
       }
+      this.dailyCompleted = this.isDailyCompletedToday(this.dailyDate);
     } else if (this.gameMode === 'campaign') {
       const prevStars = this.levelStars[this.currentLevel] || 0;
       if (stars > prevStars) {
@@ -609,14 +620,13 @@ export class GameState {
   }
 
   skipLevel() {
-    if (this.isDailyMode) return;
+    if (this.gameMode !== 'campaign' || this.currentLevel >= 1000) return false;
     if (!this.levelStars[this.currentLevel]) {
       this.levelStars[this.currentLevel] = 1; // 1 star mercy
     }
-    if (this.currentLevel >= this.unlockedLevel) {
-      this.unlockedLevel = Math.min(1000, this.currentLevel + 1);
-    }
+    this.currentLevel = Math.min(1000, this.currentLevel + 1);
+    this.unlockedLevel = Math.min(1000, Math.max(this.unlockedLevel, this.currentLevel));
     this.saveProgress();
-    this.startLevel(this.currentLevel + 1);
+    return true;
   }
 }
