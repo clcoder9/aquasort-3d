@@ -1,115 +1,248 @@
 // Three.js Core Scene, Matched PMREM Glass Reflections, Sparkles, Cork Bounce & Drag-to-Pour
 
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { BottleMesh } from './BottleMesh.js';
 import { LiquidMesh } from './LiquidMesh.js';
 import { PourAnimator } from './PourAnimator.js';
 import { BackgroundManager, ENV_THEMES } from './BackgroundManager.js';
 
-function createContactShadowTexture() {
-  const size = 256;
+const GROUND_DECAL_VERTEX_SHADER = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const GROUND_DECAL_FRAGMENT_SHADER = /* glsl */ `
+  uniform vec3 uShadowColor;
+  uniform float uShadowOpacity;
+  uniform float uShadowScale;
+  uniform vec3 uCausticColor;
+  uniform float uCausticOpacity;
+  uniform vec2 uCausticOffset;
+  uniform float uCausticAngle;
+  uniform float uCausticScale;
+  uniform vec3 uHaloColor;
+  uniform float uHaloOpacity;
+  uniform float uSlosh;
+  uniform float uTime;
+  varying vec2 vUv;
+
+  void main() {
+    vec2 p = (vUv - 0.5) * 2.0;
+
+    // Hard-free smooth fade before decal quad boundary so no rectangular edge can ever appear
+    float edgeX = 1.0 - smoothstep(0.76, 0.98, abs(p.x));
+    float edgeY = 1.0 - smoothstep(0.76, 0.98, abs(p.y));
+    float quadFade = edgeX * edgeY;
+
+    // 1. Soft ambient contact shadow directly beneath the bottle base
+    vec2 sp = p / max(0.35, uShadowScale);
+    sp.y *= 1.12;
+    float sr = length(sp);
+    float shadowFalloff = (1.0 - smoothstep(0.06, 0.56, sr));
+    float sCore = (1.0 - smoothstep(0.0, 0.32, sr)) * 0.50;
+    float sA = clamp((shadowFalloff * 0.64 + sCore) * uShadowOpacity * quadFade, 0.0, 0.78);
+
+    // 2. Sun-rotated dual-effect stained-glass caustic (darkened perimeter + crisp luminous crescent)
+    float cDarkA = 0.0;
+    vec3 cBrightRGB = vec3(0.0);
+    if (uCausticOpacity > 0.004) {
+      vec2 cp = (p - uCausticOffset) / max(0.35, uCausticScale);
+      float ca = cos(-uCausticAngle);
+      float sa = sin(-uCausticAngle);
+      vec2 rc = mat2(ca, -sa, sa, ca) * cp;
+      // Elongate softly along sun ray direction
+      rc.x *= 0.92;
+      rc.y *= 1.28;
+      // Gentle living shimmer from slosh / pouring
+      rc.x += sin(uTime * 6.5 + rc.y * 5.0) * (uSlosh * 0.08);
+      float cr = length(rc);
+
+      // Subtle refracted shadow rim so caustics read crisply on bright marble
+      float perimRing = exp(-pow((cr - 0.44) / 0.11, 2.0)) * smoothstep(-0.30, 0.20, -rc.x);
+      cDarkA = perimRing * uCausticOpacity * 0.18 * quadFade;
+
+      // Focused luminous caustic lens core & sharp crescent filaments (no muddy puddle fill)
+      float focal = exp(-pow(length(rc - vec2(0.14, 0.0)) / 0.16, 2.0));
+      float crescent = exp(-pow((cr - 0.32) / 0.068, 2.0)) * smoothstep(-0.14, 0.34, rc.x);
+      float filament = exp(-pow((cr - 0.45) / 0.038, 2.0)) * smoothstep(0.04, 0.44, rc.x) * 0.48;
+      float outerFade = 1.0 - smoothstep(0.50, 0.72, cr);
+      float cMask = (focal * 0.52 + crescent * 0.62 + filament) * outerFade * uCausticOpacity * quadFade;
+      vec3 cTint = mix(uCausticColor, vec3(1.0, 0.98, 0.92), clamp(focal * 0.55 + filament * 0.40, 0.0, 0.85));
+      cBrightRGB = cTint * cMask * 1.15;
+    }
+
+    // 3. Grounded optical selection / hint halo ring
+    vec3 hBrightRGB = vec3(0.0);
+    if (uHaloOpacity > 0.004) {
+      vec2 hp = p;
+      hp.y *= 1.06;
+      float hr = length(hp);
+      float ring = exp(-pow((hr - 0.49) / 0.044, 2.0));
+      float softBloom = exp(-pow((hr - 0.49) / 0.12, 2.0)) * 0.36;
+      float innerWash = (1.0 - smoothstep(0.0, 0.49, hr)) * 0.12;
+      float outerCut = 1.0 - smoothstep(0.62, 0.76, hr);
+      float hAlpha = (ring + softBloom + innerWash) * outerCut * uHaloOpacity * quadFade;
+      hBrightRGB = mix(uHaloColor, vec3(1.0), ring * 0.35) * hAlpha;
+    }
+
+    // Premultiplied custom blend: final = outRGB + dst * (1 - outAlpha)
+    float darkAlpha = clamp(sA + cDarkA * (1.0 - sA), 0.0, 0.85);
+    vec3 darkRGB = uShadowColor * sA + (uShadowColor * 0.55) * cDarkA * (1.0 - sA);
+    vec3 outRGB = darkRGB + cBrightRGB + hBrightRGB;
+
+    if (darkAlpha < 0.003 && dot(outRGB, vec3(1.0)) < 0.003) discard;
+    gl_FragColor = vec4(outRGB, darkAlpha);
+  }
+`;
+
+const ENV_DOME_VERTEX_SHADER = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const ENV_DOME_FRAGMENT_SHADER = /* glsl */ `
+  uniform sampler2D uPhoto;
+  uniform vec3 uTopColor;
+  uniform vec3 uFloorColor;
+  varying vec2 vUv;
+
+  void main() {
+    // Seamless horizontal mirror wrap across the dome seam
+    float u = vUv.x < 0.5 ? vUv.x * 2.0 : (1.0 - vUv.x) * 2.0;
+    float v = vUv.y;
+    vec3 photo = texture2D(uPhoto, vec2(clamp(u, 0.002, 0.998), clamp(v, 0.002, 0.998))).rgb;
+
+    // Decode sRGB to linear for true HDR luminance lift
+    vec3 lin = pow(max(photo, vec3(0.0)), vec3(2.2));
+    float luma = dot(lin, vec3(0.2126, 0.7152, 0.0722));
+    float hdrLift = pow(max(0.0, luma - 0.62) / 0.38, 2.2) * 5.0;
+    lin *= (0.85 + hdrLift);
+
+    // Smooth zenith / nadir pole blending into harmonized theme colors
+    float topBlend = smoothstep(0.76, 0.98, v);
+    float floorBlend = 1.0 - smoothstep(0.02, 0.24, v);
+    lin = mix(lin, uTopColor, topBlend * 0.72);
+    lin = mix(lin, uFloorColor, floorBlend * 0.80);
+
+    gl_FragColor = vec4(lin, 1.0);
+  }
+`;
+
+const REFLECTION_VERTEX_SHADER = /* glsl */ `
+  uniform mat4 uReflMatrix;
+  varying vec4 vReflCoord;
+  varying vec3 vWorldPos;
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    vReflCoord = uReflMatrix * wp;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const REFLECTION_FRAGMENT_SHADER = /* glsl */ `
+  uniform sampler2D uReflTex;
+  uniform sampler2D uDistortionMap;
+  uniform float uReflectivity;
+  uniform float uRoughness;
+  varying vec4 vReflCoord;
+  varying vec3 vWorldPos;
+  varying vec2 vUv;
+
+  void main() {
+    if (uReflectivity <= 0.004 || vReflCoord.w <= 0.001) discard;
+    vec2 projUv = (vReflCoord.xy / vReflCoord.w) * 0.5 + 0.5;
+    vec2 dist = (texture2D(uDistortionMap, vWorldPos.xz * 0.42).rg - 0.5) * 2.0;
+    float distStrength = 0.004 + uRoughness * 0.022;
+    vec2 sampleUv = clamp(projUv + dist * distStrength, vec2(0.002), vec2(0.998));
+
+    // Tiny 3-tap horizontal blur scaled by tabletop roughness
+    float tap = (0.0015 + uRoughness * 0.006);
+    vec4 c0 = texture2D(uReflTex, sampleUv);
+    vec4 c1 = texture2D(uReflTex, clamp(sampleUv + vec2(tap, 0.0), vec2(0.002), vec2(0.998)));
+    vec4 c2 = texture2D(uReflTex, clamp(sampleUv - vec2(tap, 0.0), vec2(0.002), vec2(0.998)));
+    vec4 refl = c0 * 0.5 + (c1 + c2) * 0.25;
+
+    // Fade softly with distance from the bottle line (z = 0)
+    float zFade = 1.0 - smoothstep(0.15, 3.8, abs(vWorldPos.z - 0.1));
+    float xFade = 1.0 - smoothstep(11.0, 17.5, abs(vWorldPos.x));
+    float alpha = refl.a * zFade * xFade * uReflectivity;
+    if (alpha < 0.004) discard;
+    gl_FragColor = vec4(refl.rgb, alpha);
+  }
+`;
+
+let SOFT_AO_TEXTURE = null;
+function createSoftAoTexture() {
+  if (SOFT_AO_TEXTURE) return SOFT_AO_TEXTURE;
+  const size = 64;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
-
-  const grad = ctx.createRadialGradient(size / 2, size / 2, size * 0.08, size / 2, size / 2, size * 0.5);
-  grad.addColorStop(0, 'rgba(6, 10, 20, 0.92)');
-  grad.addColorStop(0.45, 'rgba(8, 13, 24, 0.56)');
-  grad.addColorStop(0.75, 'rgba(8, 13, 24, 0.16)');
-  grad.addColorStop(1, 'rgba(8, 13, 24, 0.0)');
-
+  const grad = ctx.createRadialGradient(size * 0.5, size * 0.5, size * 0.04, size * 0.5, size * 0.5, size * 0.5);
+  grad.addColorStop(0.0, 'rgba(6, 9, 16, 0.42)');
+  grad.addColorStop(0.48, 'rgba(6, 9, 16, 0.18)');
+  grad.addColorStop(1.0, 'rgba(6, 9, 16, 0.0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
-
   const tex = new THREE.CanvasTexture(canvas);
   tex.needsUpdate = true;
+  SOFT_AO_TEXTURE = tex;
   return tex;
 }
 
-function createCausticTexture() {
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  const cx = size * 0.5;
-  const cy = size * 0.5;
-
-  // Soft outer refractive wash
-  const outer = ctx.createRadialGradient(cx, cy, size * 0.03, cx, cy, size * 0.48);
-  outer.addColorStop(0.0, 'rgba(255, 255, 255, 0.42)');
-  outer.addColorStop(0.32, 'rgba(255, 255, 255, 0.24)');
-  outer.addColorStop(0.62, 'rgba(255, 255, 255, 0.08)');
-  outer.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
-  ctx.fillStyle = outer;
-  ctx.fillRect(0, 0, size, size);
-
-  // Focused luminous lens core offset slightly forward-right
-  const coreX = cx + size * 0.06;
-  const coreY = cy - size * 0.03;
-  const core = ctx.createRadialGradient(coreX, coreY, 2, coreX, coreY, size * 0.20);
-  core.addColorStop(0.0, 'rgba(255, 255, 255, 0.96)');
-  core.addColorStop(0.35, 'rgba(255, 255, 255, 0.55)');
-  core.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
-  ctx.fillStyle = core;
-  ctx.fillRect(0, 0, size, size);
-
-  // Curved caustic crescent & delicate concentric refractive filaments
-  ctx.save();
-  ctx.filter = 'blur(3.2px)';
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
-  ctx.lineWidth = 8;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.ellipse(cx + 6, cy, size * 0.27, size * 0.21, -0.18, -0.95, 1.05);
-  ctx.stroke();
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.46)';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.ellipse(cx - 2, cy + 4, size * 0.34, size * 0.25, -0.12, -1.25, 1.35);
-  ctx.stroke();
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.30)';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.ellipse(cx, cy, size * 0.16, size * 0.12, 0.2, 0.2, Math.PI * 1.4);
-  ctx.stroke();
-  ctx.restore();
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.needsUpdate = true;
-  return tex;
-}
-
-function createTableReflectionTexture() {
+const TABLE_DISTORTION_CACHE = new Map();
+function getTableDistortionTexture(themeId = 'kitchen') {
+  if (TABLE_DISTORTION_CACHE.has(themeId)) return TABLE_DISTORTION_CACHE.get(themeId);
   const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
-
-  // Soft bottle-shaped vertical streak fading smoothly down the tabletop
-  const vGrad = ctx.createLinearGradient(0, 0, 0, size);
-  vGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.88)');
-  vGrad.addColorStop(0.28, 'rgba(255, 255, 255, 0.48)');
-  vGrad.addColorStop(0.68, 'rgba(255, 255, 255, 0.14)');
-  vGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
-  ctx.fillStyle = vGrad;
-  ctx.fillRect(0, 0, size, size);
-
-  ctx.globalCompositeOperation = 'destination-in';
-  const hGrad = ctx.createRadialGradient(size * 0.5, size * 0.12, size * 0.08, size * 0.5, size * 0.32, size * 0.52);
-  hGrad.addColorStop(0.0, 'rgba(0, 0, 0, 1)');
-  hGrad.addColorStop(0.62, 'rgba(0, 0, 0, 0.72)');
-  hGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = hGrad;
-  ctx.fillRect(0, 0, size, size);
-  ctx.globalCompositeOperation = 'source-over';
-
+  const img = ctx.createImageData(size, size);
+  const tau = Math.PI * 2;
+  for (let y = 0; y < size; y++) {
+    const ny = (y / size) * tau;
+    for (let x = 0; x < size; x++) {
+      const nx = (x / size) * tau;
+      let dx = 0;
+      let dy = 0;
+      if (themeId === 'zen') {
+        dx = Math.sin(nx * 5.0 + Math.cos(ny * 4.0) * 1.1) * 0.65 + Math.cos(ny * 8.0) * 0.25;
+        dy = Math.cos(ny * 6.0 + Math.sin(nx * 3.0) * 0.8) * 0.65;
+      } else if (themeId === 'greenhouse') {
+        dx = Math.sin(ny * 12.0 + Math.sin(nx * 2.0) * 0.5) * 0.35;
+        dy = Math.cos(ny * 6.0) * 0.55;
+      } else {
+        dx = Math.sin(nx * 2.0 + ny * 3.0) * 0.28;
+        dy = Math.cos(ny * 2.0 - nx * 2.0) * 0.28;
+      }
+      const idx = (y * size + x) * 4;
+      img.data[idx] = Math.round(128 + dx * 60);
+      img.data[idx + 1] = Math.round(128 + dy * 60);
+      img.data[idx + 2] = 255;
+      img.data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
   const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
   tex.needsUpdate = true;
+  TABLE_DISTORTION_CACHE.set(themeId, tex);
   return tex;
 }
 
@@ -158,30 +291,28 @@ function getShelfTextures(themeId, baseColorHex) {
   rCtx.fillRect(0, 0, width, height);
 
   if (themeId === 'zen') {
-    // Brushed slate / stone subtle horizontal strata with matte crevice roughness
+    // Rich honed dark slate strata & subtle quartz flecks
     for (let y = 0; y < height; y += 2) {
-      const wave = Math.sin(y * 0.08) * 8 + (Math.random() - 0.5) * 10;
-      const shade = Math.max(-22, Math.min(22, Math.round(wave)));
-      cCtx.fillStyle = `rgba(${shade > 0 ? 220 : 12}, ${shade > 0 ? 235 : 18}, ${shade > 0 ? 240 : 22}, ${Math.abs(shade) / 140})`;
+      const wave = Math.sin(y * 0.09) * 14 + Math.cos(y * 0.27) * 7 + (Math.random() - 0.5) * 12;
+      const shade = Math.max(-28, Math.min(28, Math.round(wave)));
+      cCtx.fillStyle = `rgba(${shade > 0 ? 195 : 8}, ${shade > 0 ? 220 : 12}, ${shade > 0 ? 228 : 16}, ${Math.abs(shade) / 86})`;
       cCtx.fillRect(0, y, width, 2);
-      const bv = Math.max(80, Math.min(180, 128 + shade * 2));
+      const bv = Math.max(70, Math.min(190, 128 + shade * 2.4));
       bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
       bCtx.fillRect(0, y, width, 2);
-      // Darker/glossier smooth stone peaks vs lighter/matter strata crevices
-      const rv = Math.max(76, Math.min(182, 124 - shade * 2));
+      const rv = Math.max(72, Math.min(196, 128 - shade * 2.2));
       rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
       rCtx.fillRect(0, y, width, 2);
     }
-    // Fine bamboo / stone flecks
-    for (let i = 0; i < 420; i++) {
+    for (let i = 0; i < 620; i++) {
       const x = Math.random() * width;
       const y = Math.random() * height;
-      const w = 14 + Math.random() * 44;
-      const bright = Math.random() > 0.5;
-      cCtx.fillStyle = bright ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.08)';
-      cCtx.fillRect(x, y, w, 1.5);
-      rCtx.fillStyle = bright ? 'rgba(84,84,84,0.4)' : 'rgba(176,176,176,0.45)';
-      rCtx.fillRect(x, y, w, 1.5);
+      const w = 18 + Math.random() * 58;
+      const bright = Math.random() > 0.46;
+      cCtx.fillStyle = bright ? 'rgba(210,235,240,0.09)' : 'rgba(0,0,0,0.16)';
+      cCtx.fillRect(x, y, w, 1.8);
+      rCtx.fillStyle = bright ? 'rgba(72,72,72,0.5)' : 'rgba(192,192,192,0.52)';
+      rCtx.fillRect(x, y, w, 1.8);
     }
   } else {
     // Warm natural wood grain (oak/walnut) with satin varnish vs matte pore roughness
@@ -302,18 +433,26 @@ export class SceneManager {
     this.renderer = null;
 
     this.bottles = [];
-    this.contactShadows = [];
     this.sparkles = [];
     this.sparkleMesh = null;
     this.bubbleMesh = null;
     this.ambientMotes = null;
     this.moteSeeds = [];
     this.shadowsDirty = true;
+    this.reflectionDirty = true;
     this.corkBounces = [];
     this.shimmerFlashes = [];
     this.shakes = [];
     this.lights = {};
     this.tableMesh = null;
+    this.reflectionMesh = null;
+    this.reflectionRT = null;
+    this.reflectionCamera = new THREE.PerspectiveCamera();
+    this.reflMatrix = new THREE.Matrix4();
+    this.lastLookY = 2.35;
+    this.composer = null;
+    this.bloomPass = null;
+    this.isMobile = w < 768;
     this.shelfGroup = null;
     this.shelfMaterials = null;
     this.currentEnvTheme = ENV_THEMES[0];
@@ -326,10 +465,8 @@ export class SceneManager {
     this.animClock = new THREE.Clock();
     this.envCache = new Map();
     this.pmrem = null;
-    this.contactShadowTexture = createContactShadowTexture();
-    this.causticTexture = createCausticTexture();
-    this.tableReflectionTexture = createTableReflectionTexture();
     this.causticOffset = new THREE.Vector2(0.32, -0.18);
+    this.causticAngle = Math.atan2(-0.18, 0.32);
     this.pourAnimator = null;
     this.backgroundManager = new BackgroundManager();
 
@@ -342,6 +479,7 @@ export class SceneManager {
         this.reducedMotion = e.matches;
         if (this.pourAnimator) this.pourAnimator.setReducedMotion(this.reducedMotion);
         if (this.ambientMotes) this.ambientMotes.visible = !this.reducedMotion;
+        this.configurePostProcessing();
       });
     }
 
@@ -361,8 +499,10 @@ export class SceneManager {
     this.initRenderer();
     this.initLights();
     this.initTable();
+    this.initPlanarReflection();
     this.initInstancedPools();
     this.initAmbientMotes();
+    this.configurePostProcessing();
 
     this.pourAnimator = new PourAnimator(this.scene);
     this.pourAnimator.setReducedMotion(this.reducedMotion);
@@ -386,10 +526,14 @@ export class SceneManager {
 
   initRenderer() {
     const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.isMobile = w < 768;
+    BottleMesh.setQualityTier(this.isMobile);
+
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-    this.renderer.setSize(w, this.container.clientHeight);
+    this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.transmissionResolutionScale = w < 768 ? 0.5 : 0.85;
+    this.renderer.transmissionResolutionScale = this.isMobile ? 0.5 : 0.85;
     this.renderer.toneMapping = THREE.AgXToneMapping;
     this.renderer.toneMappingExposure = 1.02;
     this.renderer.shadowMap.enabled = true;
@@ -404,19 +548,174 @@ export class SceneManager {
     this.container.appendChild(this.renderer.domElement);
   }
 
+  configurePostProcessing() {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    const wantBloom = !this.isMobile && this.renderer.capabilities.isWebGL2 && !this.reducedMotion;
+
+    if (!wantBloom) {
+      if (this.composer) {
+        this.composer.renderTarget1?.dispose();
+        this.composer.renderTarget2?.dispose();
+        this.composer = null;
+        this.bloomPass = null;
+      }
+      return;
+    }
+
+    if (this.composer) {
+      this.composer.setSize(w, h);
+      if (this.bloomPass) {
+        this.bloomPass.setSize(Math.max(1, Math.round(w * 0.5)), Math.max(1, Math.round(h * 0.5)));
+      }
+      return;
+    }
+
+    try {
+      const dpr = Math.min(window.devicePixelRatio, 2);
+      const rt = new THREE.WebGLRenderTarget(Math.max(1, Math.round(w * dpr)), Math.max(1, Math.round(h * dpr)), {
+        type: THREE.HalfFloatType,
+        samples: 4
+      });
+      const composer = new EffectComposer(this.renderer, rt);
+      composer.setPixelRatio(dpr);
+      composer.setSize(w, h);
+      composer.addPass(new RenderPass(this.scene, this.camera));
+      const bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(Math.max(1, Math.round(w * 0.5)), Math.max(1, Math.round(h * 0.5))),
+        0.16,
+        0.35,
+        1.22
+      );
+      composer.addPass(bloomPass);
+      composer.addPass(new OutputPass());
+      this.composer = composer;
+      this.bloomPass = bloomPass;
+    } catch (err) {
+      console.warn('Selective bloom disabled:', err);
+      this.composer = null;
+      this.bloomPass = null;
+    }
+  }
+
+  initPlanarReflection() {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    const rw = Math.max(128, Math.round(w * 0.35));
+    const rh = Math.max(128, Math.round(h * 0.35));
+
+    this.reflectionRT = new THREE.WebGLRenderTarget(rw, rh, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: true
+    });
+
+    const reflGeo = new THREE.PlaneGeometry(36, 18);
+    const reflMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uReflTex: { value: this.reflectionRT.texture },
+        uReflMatrix: { value: this.reflMatrix },
+        uDistortionMap: { value: getTableDistortionTexture('kitchen') },
+        uReflectivity: { value: 0.30 },
+        uRoughness: { value: 0.14 }
+      },
+      vertexShader: REFLECTION_VERTEX_SHADER,
+      fragmentShader: REFLECTION_FRAGMENT_SHADER,
+      transparent: true,
+      blending: THREE.NormalBlending,
+      depthWrite: false
+    });
+
+    this.reflectionMesh = new THREE.Mesh(reflGeo, reflMat);
+    this.reflectionMesh.rotation.x = -Math.PI / 2;
+    this.reflectionMesh.position.y = 0.006;
+    this.reflectionMesh.renderOrder = 0;
+    this.scene.add(this.reflectionMesh);
+    this.reflectionDirty = true;
+  }
+
+  renderPlanarReflection() {
+    if (!this.reflectionRT || !this.reflectionMesh || this.currentRows > 1 || this.bottles.length === 0) return;
+
+    this.reflectionCamera.fov = this.camera.fov;
+    this.reflectionCamera.aspect = this.camera.aspect;
+    this.reflectionCamera.near = this.camera.near;
+    this.reflectionCamera.far = this.camera.far;
+    this.reflectionCamera.position.set(this.camera.position.x, -this.camera.position.y, this.camera.position.z);
+    this.reflectionCamera.up.set(0, 1, 0);
+    this.reflectionCamera.lookAt(0, -this.lastLookY, 0);
+    this.reflectionCamera.updateMatrixWorld();
+    this.reflectionCamera.updateProjectionMatrix();
+    this.reflMatrix.multiplyMatrices(this.reflectionCamera.projectionMatrix, this.reflectionCamera.matrixWorldInverse);
+
+    const prevBg = this.scene.background;
+    const prevTarget = this.renderer.getRenderTarget();
+    const prevClearAlpha = this.renderer.getClearAlpha();
+    const prevShadowNeeds = this.renderer.shadowMap.needsUpdate;
+    const hidden = [];
+    const hideTemp = (obj) => {
+      if (obj && obj.visible) {
+        obj.visible = false;
+        hidden.push(obj);
+      }
+    };
+
+    this.scene.background = null;
+    hideTemp(this.tableMesh);
+    hideTemp(this.reflectionMesh);
+    hideTemp(this.ambientMotes);
+    for (let i = 0; i < this.bottles.length; i++) {
+      const b = this.bottles[i];
+      hideTemp(b.groundDecal);
+      // Skip glassMesh transmission pass so planar reflection stays ultra-fast
+      hideTemp(b.glassMesh);
+    }
+
+    this.renderer.shadowMap.needsUpdate = false;
+    this.renderer.setRenderTarget(this.reflectionRT);
+    this.renderer.setClearAlpha(0);
+    this.renderer.clear();
+    this.renderer.render(this.scene, this.reflectionCamera);
+    this.renderer.setRenderTarget(prevTarget);
+    this.renderer.setClearAlpha(prevClearAlpha);
+    this.renderer.shadowMap.needsUpdate = prevShadowNeeds;
+
+    this.scene.background = prevBg;
+    for (let i = 0; i < hidden.length; i++) {
+      hidden[i].visible = true;
+    }
+    this.reflectionDirty = false;
+  }
+
   markShadowsDirty() {
     this.shadowsDirty = true;
+    this.reflectionDirty = true;
   }
 
   initInstancedPools() {
-    // Opaque glistening micro-bubbles so they render inside the glass transmission buffer
+    // Refractive dark-cored micro-bubbles with crisp overhead Fresnel glint
     const bubbleMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      emissive: 0xdbeafe,
-      emissiveIntensity: 0.32,
       roughness: 0.04,
-      metalness: 0.1
+      metalness: 0.10
     });
+    bubbleMat.customProgramCacheKey = () => 'aquasort-bubble-v2';
+    bubbleMat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <opaque_fragment>',
+        /* glsl */ `
+        {
+          vec3 bV = normalize(vViewPosition);
+          vec3 bN = normalize(normal);
+          float bNdotV = clamp(abs(dot(bN, bV)), 0.0, 1.0);
+          float bFresnel = pow(1.0 - bNdotV, 2.6);
+          float bGlint = pow(max(0.0, dot(bN, normalize(vec3(-0.35, 0.72, 0.60)))), 18.0);
+          vec3 bTint = diffuseColor.rgb * 0.42;
+          outgoingLight = mix(bTint, vec3(0.95, 0.98, 1.0), clamp(bFresnel * 0.82 + bGlint * 1.1, 0.0, 1.0));
+        }
+        #include <opaque_fragment>`
+      );
+    };
     this.bubbleMesh = new THREE.InstancedMesh(BUBBLE_GEO, bubbleMat, MAX_BUBBLES);
     this.bubbleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.bubbleMesh.frustumCulled = false;
@@ -502,40 +801,49 @@ export class SceneManager {
     if (!this.pmrem) return;
     this.currentEnvTheme = theme || ENV_THEMES[0];
     const t = this.currentEnvTheme;
-    const sunPos = Array.isArray(t.sunPosition) && t.sunPosition.length === 3 ? t.sunPosition : [-10, 14, 9];
+    const sunPos = Array.isArray(t.sunPosition) && t.sunPosition.length === 3 ? t.sunPosition : [-12, 13, 3.5];
+    const rimPos = Array.isArray(t.rimPosition) && t.rimPosition.length === 3 ? t.rimPosition : [9, 8, -5];
 
-    BottleMesh.setThemeColors(t.sunColor, t.rimColor, sunPos);
+    BottleMesh.setThemeColors(t.sunColor, t.rimColor, sunPos, rimPos);
     LiquidMesh.setSunDirection(sunPos);
 
-    // Project caustics away from the active theme's real sun/window vector
-    const dirLen = Math.hypot(sunPos[0], sunPos[2]) || 1;
-    this.causticOffset.set((-sunPos[0] / dirLen) * 0.42, (-sunPos[2] / dirLen) * 0.24);
+    if (this.tableMesh?.material) {
+      this.tableMesh.material.color.setHex(t.shadowColor ?? 0x080d18);
+      this.tableMesh.material.opacity = t.shadowOpacity ?? 0.26;
+    }
 
+    // Project caustics away from the active theme's real sun/window vector (in normalized decal space)
+    const dirLen = Math.hypot(sunPos[0], sunPos[2]) || 1;
+    this.causticOffset.set((-sunPos[0] / dirLen) * 0.24, (-sunPos[2] / dirLen) * 0.14);
+    this.causticAngle = Math.atan2(this.causticOffset.y, this.causticOffset.x);
+
+    const id = t.id || 'kitchen';
     const reflectivity = t.tableReflectivity ?? 0.28;
-    const showReflections = this.currentRows <= 1;
+    if (this.reflectionMesh?.material?.uniforms) {
+      this.reflectionMesh.material.uniforms.uReflectivity.value = reflectivity;
+      this.reflectionMesh.material.uniforms.uRoughness.value = t.tableRoughness ?? 0.18;
+      this.reflectionMesh.material.uniforms.uDistortionMap.value = getTableDistortionTexture(id);
+      this.reflectionMesh.visible = this.currentRows <= 1;
+    }
+
+    const sColor = new THREE.Color(t.shadowColor ?? 0x080d18);
     this.bottles.forEach((b) => {
-      if (b.causticGlow) {
-        b.causticGlow.position.set(
-          b.basePos.x + this.causticOffset.x,
-          b.basePos.y + 0.018,
-          b.basePos.z + this.causticOffset.y
-        );
-      }
-      if (b.tableReflection) {
-        b.tableReflection.visible = showReflections && (b.tableReflectionFactor || 0) > 0;
-        b.tableReflectionBaseOpacity = reflectivity * (b.tableReflectionFactor || 0);
-        b.tableReflection.material.opacity = b.tableReflectionBaseOpacity;
+      if (b.groundDecal?.material?.uniforms) {
+        const u = b.groundDecal.material.uniforms;
+        u.uShadowColor.value.copy(sColor);
+        u.uCausticOffset.value.copy(this.causticOffset);
+        u.uCausticAngle.value = this.causticAngle;
       }
     });
 
     if (this.ambientMotes) {
-      const moteHex = THEME_MOTE_COLORS[t.id] ?? THEME_MOTE_COLORS.kitchen;
+      const moteHex = THEME_MOTE_COLORS[id] ?? THEME_MOTE_COLORS.kitchen;
       this.ambientMotes.material.color.setHex(moteHex);
     }
     this.updateShelfTheme(t);
+    this.reflectionDirty = true;
 
-    const id = t.id || 'kitchen';
-    const cacheKey = sourceImage ? `${id}_photo` : `${id}_fallback`;
+    const cacheKey = sourceImage ? `${id}_photo_hdr` : `${id}_fallback`;
     if (this.envCache.has(cacheKey)) {
       this.scene.environment = this.envCache.get(cacheKey).texture;
       return;
@@ -554,28 +862,28 @@ export class SceneManager {
     const tempTextures = [];
 
     if (sourceImage) {
-      // Seamless horizontal-mirrored panoramic dome derived directly from the active photograph
+      // HDR-lifted panoramic dome derived directly from the active photograph (0 ms/frame after bake)
       const envCanvas = document.createElement('canvas');
       envCanvas.width = 512;
       envCanvas.height = 256;
       const eCtx = envCanvas.getContext('2d');
-      eCtx.drawImage(sourceImage, 0, 0, 256, 256);
-      eCtx.save();
-      eCtx.translate(512, 0);
-      eCtx.scale(-1, 1);
-      eCtx.drawImage(sourceImage, 0, 0, 256, 256);
-      eCtx.restore();
+      eCtx.drawImage(sourceImage, 0, 0, 512, 256);
 
       const envPhotoTex = new THREE.CanvasTexture(envCanvas);
-      envPhotoTex.colorSpace = THREE.SRGBColorSpace;
-      envPhotoTex.mapping = THREE.EquirectangularReflectionMapping;
+      envPhotoTex.minFilter = THREE.LinearFilter;
+      envPhotoTex.magFilter = THREE.LinearFilter;
       envPhotoTex.needsUpdate = true;
       tempTextures.push(envPhotoTex);
 
       const domeGeo = new THREE.SphereGeometry(20, 32, 16);
-      const domeMat = new THREE.MeshBasicMaterial({
-        map: envPhotoTex,
-        color: 0xd8d8d8,
+      const domeMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uPhoto: { value: envPhotoTex },
+          uTopColor: { value: new THREE.Color(c.top).convertSRGBToLinear() },
+          uFloorColor: { value: new THREE.Color(c.floor).convertSRGBToLinear() }
+        },
+        vertexShader: ENV_DOME_VERTEX_SHADER,
+        fragmentShader: ENV_DOME_FRAGMENT_SHADER,
         side: THREE.BackSide
       });
       envScene.add(new THREE.Mesh(domeGeo, domeMat));
@@ -626,10 +934,11 @@ export class SceneManager {
     this.scene.add(hemi);
 
     const sun = new THREE.DirectionalLight(0xfff5e4, 2.35);
-    sun.position.set(-10, 14, 9);
+    sun.position.set(-12, 13, 3.5);
     sun.castShadow = true;
-    sun.shadow.mapSize.width = 1024;
-    sun.shadow.mapSize.height = 1024;
+    const shadowSize = this.isMobile ? 1024 : 2048;
+    sun.shadow.mapSize.width = shadowSize;
+    sun.shadow.mapSize.height = shadowSize;
     sun.shadow.camera.near = 0.5;
     sun.shadow.camera.far = 45;
     sun.shadow.camera.left = -14;
@@ -801,43 +1110,33 @@ export class SceneManager {
   }
 
   updateBottleCaustic(bottle, segments) {
-    if (!bottle || !bottle.causticGlow) return;
-    const reflectivity = this.currentEnvTheme?.tableReflectivity ?? 0.28;
-    const showReflection = this.currentRows <= 1;
+    if (!bottle || !bottle.groundDecal?.material?.uniforms) return;
+    const u = bottle.groundDecal.material.uniforms;
 
     if (!segments || segments.length === 0) {
-      bottle.causticGlow.material.color.setHex(0xf8fafc);
-      bottle.causticBaseOpacity = 0.22;
-      bottle.causticGlow.material.opacity = 0.22;
-      bottle.causticGlow.visible = true;
-      if (bottle.tableReflection) {
-        bottle.tableReflectionFactor = 0.28;
-        bottle.tableReflectionBaseOpacity = reflectivity * 0.28;
-        bottle.tableReflection.material.color.setHex(0xe2e8f0);
-        bottle.tableReflection.material.opacity = bottle.tableReflectionBaseOpacity;
-        bottle.tableReflection.visible = showReflection;
-      }
+      u.uCausticColor.value.setHex(0xf8fafc);
+      bottle.causticBaseOpacity = 0.20;
+      u.uCausticOpacity.value = 0.20;
       return;
     }
 
     const bottom = segments[0];
     const isHidden = bottom.isMystery && !bottom.isRevealed;
     const isComplete = isBottleDataComplete(segments, this.bottleCapacity);
-    const hex = isHidden ? '#3b4252' : bottom.hex;
-    const baseOpacity = isHidden ? 0.20 : isComplete ? 0.56 : 0.40;
-    bottle.causticGlow.material.color.set(hex);
-    bottle.causticBaseOpacity = baseOpacity;
-    bottle.causticGlow.material.opacity = baseOpacity;
-    bottle.causticGlow.visible = true;
 
-    if (bottle.tableReflection) {
-      const reflFactor = isHidden ? 0.35 : isComplete ? 0.95 : 0.72;
-      bottle.tableReflectionFactor = reflFactor;
-      bottle.tableReflectionBaseOpacity = reflectivity * reflFactor;
-      bottle.tableReflection.material.color.set(hex);
-      bottle.tableReflection.material.opacity = bottle.tableReflectionBaseOpacity;
-      bottle.tableReflection.visible = showReflection;
+    if (isHidden) {
+      u.uCausticColor.value.setHex(0x3b4252);
+      bottle.causticBaseOpacity = 0.18;
+    } else {
+      const baseCol = new THREE.Color(bottom.hex);
+      // Blend bottom 2 layers so multi-colored bottles cast richer refracted caustics
+      if (segments.length > 1 && !(segments[1].isMystery && !segments[1].isRevealed)) {
+        baseCol.lerp(new THREE.Color(segments[1].hex), 0.30);
+      }
+      u.uCausticColor.value.copy(baseCol);
+      bottle.causticBaseOpacity = isComplete ? 0.62 : 0.44;
     }
+    u.uCausticOpacity.value = bottle.causticBaseOpacity;
   }
 
   disposeBottle(bottle) {
@@ -867,25 +1166,10 @@ export class SceneManager {
         });
       }
     });
-    if (bottle.halo) {
-      this.scene.remove(bottle.halo);
-      if (bottle.halo.geometry && !bottle.halo.geometry.userData?.shared) bottle.halo.geometry.dispose();
-      if (bottle.halo.material && !bottle.halo.material.userData?.shared) bottle.halo.material.dispose();
-    }
-    if (bottle.contactShadow) {
-      this.scene.remove(bottle.contactShadow);
-      bottle.contactShadow.geometry.dispose();
-      bottle.contactShadow.material.dispose();
-    }
-    if (bottle.causticGlow) {
-      this.scene.remove(bottle.causticGlow);
-      bottle.causticGlow.geometry.dispose();
-      bottle.causticGlow.material.dispose();
-    }
-    if (bottle.tableReflection) {
-      this.scene.remove(bottle.tableReflection);
-      bottle.tableReflection.geometry.dispose();
-      bottle.tableReflection.material.dispose();
+    if (bottle.groundDecal) {
+      this.scene.remove(bottle.groundDecal);
+      bottle.groundDecal.geometry.dispose();
+      bottle.groundDecal.material.dispose();
     }
   }
 
@@ -939,7 +1223,7 @@ export class SceneManager {
     if (this.shelfMaterials.post) this.shelfMaterials.post.color.setHex(sc.post);
   }
 
-  createBeveledPlankGeometry(width, thickness, depth) {
+  createBeveledPlankGeometry(width, thickness, depth, uvOffsetU = 0, flipU = false) {
     const hw = depth * 0.5;
     const hh = thickness * 0.5;
     const b = Math.min(0.032, hh * 0.35);
@@ -966,7 +1250,7 @@ export class SceneManager {
     geo.rotateY(Math.PI / 2);
     geo.center();
 
-    // Normalize UVs so wood/slate grain runs horizontally along plank length (X)
+    // Normalize UVs with per-tier offset/flip so stacked shelves never repeat identical grain
     const pos = geo.attributes.position;
     const norm = geo.attributes.normal;
     const uv = geo.attributes.uv;
@@ -975,7 +1259,8 @@ export class SceneManager {
       const py = pos.getY(i);
       const pz = pos.getZ(i);
       const ny = Math.abs(norm.getY(i));
-      const u = (px + width * 0.5) / Math.max(0.001, width);
+      const baseU = (px + width * 0.5) / Math.max(0.001, width);
+      const u = (flipU ? 1.0 - baseU : baseU) + uvOffsetU;
       const v = ny > 0.5
         ? (pz + depth * 0.5) / Math.max(0.001, depth)
         : (py + thickness * 0.5) / Math.max(0.001, thickness);
@@ -985,10 +1270,33 @@ export class SceneManager {
     return geo;
   }
 
+  createBeveledTrimGeometry(width, height, depth) {
+    const hw = depth * 0.5;
+    const hh = height * 0.5;
+    const shape = new THREE.Shape();
+    shape.moveTo(-hw, -hh);
+    shape.lineTo(hw, -hh);
+    shape.lineTo(hw, hh);
+    shape.lineTo(-hw, hh);
+    shape.closePath();
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: width,
+      bevelEnabled: true,
+      bevelThickness: 0.008,
+      bevelSize: 0.008,
+      bevelSegments: 2,
+      curveSegments: 1
+    });
+    geo.rotateY(Math.PI / 2);
+    geo.center();
+    return geo;
+  }
+
   buildShelfRack(layout) {
     if (layout.rows <= 1) {
       this.disposeShelfRack();
       if (this.tableMesh) this.tableMesh.visible = true;
+      if (this.reflectionMesh) this.reflectionMesh.visible = true;
       if (this.pourAnimator) {
         this.pourAnimator.setShelfLayout({ rows: 1, maxRowY: 0, shelfFrontZ: 0 });
       }
@@ -1000,6 +1308,7 @@ export class SceneManager {
     const shelfWidth = layout.maxCol * layout.spacingX + 1.45;
     this.shelfHalfWidth = shelfWidth * 0.5;
     if (this.tableMesh) this.tableMesh.visible = false;
+    if (this.reflectionMesh) this.reflectionMesh.visible = false;
     if (this.pourAnimator) {
       this.pourAnimator.setShelfLayout({
         rows: layout.rows,
@@ -1027,11 +1336,11 @@ export class SceneManager {
       color: 0xffffff,
       map: shelfTex.map,
       bumpMap: shelfTex.bumpMap,
-      bumpScale: 0.024,
+      bumpScale: 0.032,
       roughness: 1.0,
       roughnessMap: shelfTex.roughnessMap,
-      metalness: 0.06,
-      envMapIntensity: 0.95
+      metalness: 0.04,
+      envMapIntensity: 0.55
     });
     const trimMat = new THREE.MeshStandardMaterial({
       color: sc.trim,
@@ -1046,9 +1355,9 @@ export class SceneManager {
       envMapIntensity: 0.85
     });
     const aoMat = new THREE.MeshBasicMaterial({
-      color: 0x05080f,
+      map: createSoftAoTexture(),
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.9,
       depthWrite: false
     });
 
@@ -1056,17 +1365,17 @@ export class SceneManager {
     this.shelfGroup = new THREE.Group();
     this.shelfGroup.name = 'apothecaryShelfRack';
 
-    const plankGeo = this.createBeveledPlankGeometry(shelfWidth, shelfThickness, shelfDepth);
-    const trimGeo = new THREE.BoxGeometry(shelfWidth + 0.06, 0.06, 0.065);
-    const trimLipGeo = new THREE.BoxGeometry(shelfWidth + 0.08, 0.024, 0.08);
+    const trimGeo = this.createBeveledTrimGeometry(shelfWidth + 0.05, 0.052, 0.056);
+    const trimLipGeo = this.createBeveledTrimGeometry(shelfWidth + 0.07, 0.020, 0.072);
     const railGeo = new THREE.BoxGeometry(shelfWidth - 0.3, 0.08, 0.18);
-    const bracketGeo = new THREE.BoxGeometry(0.11, 0.26, shelfDepth * 0.62);
-    const aoStripGeo = new THREE.PlaneGeometry(0.32, shelfDepth * 0.68);
-    const postAoGeo = new THREE.PlaneGeometry(0.42, 0.28);
+    const bracketGeo = this.createBeveledTrimGeometry(0.11, 0.26, shelfDepth * 0.62);
+    const aoStripGeo = new THREE.PlaneGeometry(0.46, shelfDepth * 0.82);
+    const postAoGeo = new THREE.PlaneGeometry(0.54, 0.38);
     const postOffsetX = shelfWidth * 0.5 - 0.34;
 
     for (let r = 0; r < layout.rows; r++) {
       const rowY = (layout.rows - 1 - r) * layout.rowSpacingY;
+      const plankGeo = this.createBeveledPlankGeometry(shelfWidth, shelfThickness, shelfDepth, r * 0.37, r % 2 === 1);
 
       const plank = new THREE.Mesh(plankGeo, woodMat);
       plank.position.set(0, rowY - shelfThickness * 0.5, 0);
@@ -1092,13 +1401,13 @@ export class SceneManager {
         bracket.castShadow = true;
         this.shelfGroup.add(bracket);
 
-        // Subtle contact-AO strip at bracket/plank intersection
+        // Feathered contact-AO gradient at bracket/plank intersection
         const aoStrip = new THREE.Mesh(aoStripGeo, aoMat);
         aoStrip.rotation.x = Math.PI / 2;
         aoStrip.position.set(bx, rowY - shelfThickness - 0.022, -0.18);
         this.shelfGroup.add(aoStrip);
 
-        // Subtle contact-AO strip at post/plank rear intersection
+        // Feathered contact-AO gradient at post/plank rear intersection
         const postAo = new THREE.Mesh(postAoGeo, aoMat);
         postAo.rotation.x = -Math.PI / 2;
         postAo.position.set(bx, rowY + 0.022, -shelfDepth * 0.42);
@@ -1106,11 +1415,13 @@ export class SceneManager {
       });
     }
 
-    // Two rear vertical support posts connecting all tiers into one freestanding rack
+    // Two rear vertical support posts extending down past viewport bottom (y = -3.0) so racks feel grounded
     const topShelfY = (layout.rows - 1) * layout.rowSpacingY;
-    const totalRackHeight = topShelfY + shelfThickness + 0.18;
+    const postTopY = topShelfY + 0.18;
+    const postBottomY = -3.0;
+    const totalRackHeight = postTopY - postBottomY;
     const postGeo = new THREE.BoxGeometry(0.16, totalRackHeight, 0.18);
-    const postCenterY = (topShelfY + 0.18 - shelfThickness) * 0.5;
+    const postCenterY = (postTopY + postBottomY) * 0.5;
     const postZ = -shelfDepth * 0.44;
 
     [-postOffsetX, postOffsetX].forEach((px) => {
@@ -1176,67 +1487,60 @@ export class SceneManager {
       bottleObj.group.scale.setScalar(0.05);
     }
 
-    // Grounded optical selection/target ring mounted flat on tabletop/shelf
-    if (bottleObj.halo) {
-      bottleObj.halo.position.set(pos.x, pos.y + 0.020, pos.z);
-      this.scene.add(bottleObj.halo);
-    }
-
-    const shadowSize = Math.max(1.45, (bottleObj.spec?.baseRadius || 0.45) * 3.1);
-    const shadowGeo = new THREE.PlaneGeometry(shadowSize, shadowSize * 0.88);
-    const shadowMat = new THREE.MeshBasicMaterial({
-      map: this.contactShadowTexture,
+    // Merged optical ground decal (1 draw call: contact shadow + dual caustic + selection/hint halo)
+    const decalSize = Math.max(2.35, (bottleObj.spec?.baseRadius || 0.45) * 4.85);
+    const decalGeo = new THREE.PlaneGeometry(decalSize, decalSize * 0.94);
+    const decalMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uShadowColor: { value: new THREE.Color(this.currentEnvTheme?.shadowColor ?? 0x080d18) },
+        uShadowOpacity: { value: 0.44 },
+        uShadowScale: { value: 1.0 },
+        uCausticColor: { value: new THREE.Color(0xffffff) },
+        uCausticOpacity: { value: 0.0 },
+        uCausticOffset: { value: this.causticOffset.clone() },
+        uCausticAngle: { value: this.causticAngle },
+        uCausticScale: { value: 1.0 },
+        uHaloColor: { value: new THREE.Color(0x38bdf8) },
+        uHaloOpacity: { value: 0.0 },
+        uSlosh: { value: 0.0 },
+        uTime: { value: 0.0 }
+      },
+      vertexShader: GROUND_DECAL_VERTEX_SHADER,
+      fragmentShader: GROUND_DECAL_FRAGMENT_SHADER,
       transparent: true,
-      opacity: 0.44,
+      blending: THREE.CustomBlending,
+      blendEquation: THREE.AddEquation,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneMinusSrcAlphaFactor,
       depthWrite: false
     });
-    const contactShadow = new THREE.Mesh(shadowGeo, shadowMat);
-    contactShadow.rotation.x = -Math.PI / 2;
-    contactShadow.position.set(pos.x, pos.y + 0.012, pos.z);
-    contactShadow.renderOrder = 0;
-    this.scene.add(contactShadow);
-    bottleObj.contactShadow = contactShadow;
-    this.contactShadows.push(contactShadow);
-
-    // Subtle tabletop specular reflection quad (visible on single-row tabletops only)
-    const reflGeo = new THREE.PlaneGeometry(shadowSize * 0.72, shadowSize * 1.15);
-    const reflMat = new THREE.MeshBasicMaterial({
-      map: this.tableReflectionTexture,
-      color: 0xe2e8f0,
-      transparent: true,
-      opacity: 0.0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false
-    });
-    const tableReflection = new THREE.Mesh(reflGeo, reflMat);
-    tableReflection.rotation.x = -Math.PI / 2;
-    tableReflection.position.set(pos.x, pos.y + 0.009, pos.z + 0.48);
-    tableReflection.renderOrder = 0;
-    tableReflection.visible = false;
-    this.scene.add(tableReflection);
-    bottleObj.tableReflection = tableReflection;
-    bottleObj.tableReflectionBaseOpacity = 0;
-    bottleObj.tableReflectionFactor = 0;
-
-    // Sun-projected color-tinted filament caustic glow pool beneath each bottle
-    const causticSize = shadowSize * 1.24;
-    const causticGeo = new THREE.PlaneGeometry(causticSize, causticSize * 0.94);
-    const causticMat = new THREE.MeshBasicMaterial({
-      map: this.causticTexture,
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false
-    });
-    const causticGlow = new THREE.Mesh(causticGeo, causticMat);
-    causticGlow.rotation.x = -Math.PI / 2;
-    causticGlow.position.set(pos.x + this.causticOffset.x, pos.y + 0.018, pos.z + this.causticOffset.y);
-    causticGlow.renderOrder = 1;
-    causticGlow.visible = false;
-    this.scene.add(causticGlow);
-    bottleObj.causticGlow = causticGlow;
+    const groundDecal = new THREE.Mesh(decalGeo, decalMat);
+    groundDecal.rotation.x = -Math.PI / 2;
+    groundDecal.position.set(pos.x, pos.y + 0.015, pos.z);
+    groundDecal.renderOrder = 1;
+    groundDecal.name = 'groundDecal';
+    this.scene.add(groundDecal);
+    bottleObj.groundDecal = groundDecal;
     bottleObj.causticBaseOpacity = 0;
+
+    // Compatible .halo proxy so selection/hint/shimmer/drag code works unchanged
+    bottleObj.halo = {
+      position: groundDecal.position,
+      material: {
+        color: decalMat.uniforms.uHaloColor.value,
+        get opacity() { return decalMat.uniforms.uHaloOpacity.value; },
+        set opacity(v) { decalMat.uniforms.uHaloOpacity.value = v; }
+      }
+    };
+
+    bottleObj.setGroundLift = (liftRatio) => {
+      const clamped = Math.max(0, Math.min(1, liftRatio));
+      const u = decalMat.uniforms;
+      u.uShadowOpacity.value = THREE.MathUtils.lerp(0.44, 0.12, clamped);
+      u.uShadowScale.value = THREE.MathUtils.lerp(1.0, 0.72, clamped);
+      u.uCausticOpacity.value = (bottleObj.causticBaseOpacity || 0) * THREE.MathUtils.lerp(1.0, 0.10, clamped);
+      u.uCausticScale.value = THREE.MathUtils.lerp(1.0, 0.78, clamped);
+    };
 
     liquid.update(segments);
     const isComplete = isBottleDataComplete(segments, capacity);
@@ -1282,7 +1586,6 @@ export class SceneManager {
 
     this.bottles.forEach((b) => this.disposeBottle(b));
     this.bottles = [];
-    this.contactShadows = [];
 
     const total = bottlesData.length;
     const isMobile = this.container.clientWidth < 768;
@@ -1333,15 +1636,8 @@ export class SceneManager {
         b.targetY = b.index === this.selectedBottleIndex
           ? b.basePos.y + (layout.rows >= 2 ? 0.46 : 0.65)
           : b.basePos.y;
-        if (b.halo) {
-          b.halo.position.set(p.x, p.y + 0.020, p.z);
-        }
-        if (b.causticGlow) {
-          b.causticGlow.position.set(p.x + this.causticOffset.x, p.y + 0.018, p.z + this.causticOffset.y);
-        }
-        if (b.tableReflection) {
-          b.tableReflection.position.set(p.x, p.y + 0.009, p.z + 0.48);
-          b.tableReflection.visible = layout.rows <= 1 && (b.tableReflectionFactor || 0) > 0;
+        if (b.groundDecal) {
+          b.groundDecal.position.set(p.x, p.y + 0.015, p.z);
         }
       }
     });
@@ -1399,10 +1695,12 @@ export class SceneManager {
       lookY = centerY - 0.55;
     }
 
+    this.lastLookY = lookY;
     this.camera.aspect = aspect;
     this.camera.position.set(0, targetY, targetZ);
     this.camera.lookAt(0, lookY, 0);
     this.camera.updateProjectionMatrix();
+    this.reflectionDirty = true;
 
     // Tighten directional light shadow frustum to active board for sharper shadows & faster fills
     if (this.lights?.sun?.shadow?.camera) {
@@ -1421,15 +1719,22 @@ export class SceneManager {
     if (!this.container) return;
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
+    this.isMobile = w < 768;
+    BottleMesh.setQualityTier(this.isMobile);
     this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
-    this.renderer.transmissionResolutionScale = w < 768 ? 0.5 : 0.85;
+    this.renderer.transmissionResolutionScale = this.isMobile ? 0.5 : 0.85;
+    if (this.reflectionRT) {
+      this.reflectionRT.setSize(Math.max(128, Math.round(w * 0.35)), Math.max(128, Math.round(h * 0.35)));
+      this.reflectionDirty = true;
+    }
+    this.configurePostProcessing();
     this.updateCanvasRect();
     this.backgroundManager.updateCoverAspect(this.scene, w, h);
 
     if (this.bottles.length > 0) {
-      const isMobile = w < 768;
+      const isMobile = this.isMobile;
       const layout = this.computeBottleLayout(this.bottles.length, isMobile);
       const liftH = layout.rows >= 2 ? 0.46 : 0.65;
       this.currentRows = layout.rows;
@@ -1448,18 +1753,8 @@ export class SceneManager {
           b.group.position.z = p.z;
           b.group.position.y = b.targetY;
         }
-        if (b.halo) {
-          b.halo.position.set(p.x, p.y + 0.020, p.z);
-        }
-        if (b.contactShadow) {
-          b.contactShadow.position.set(p.x, p.y + 0.012, p.z);
-        }
-        if (b.causticGlow) {
-          b.causticGlow.position.set(p.x + this.causticOffset.x, p.y + 0.018, p.z + this.causticOffset.y);
-        }
-        if (b.tableReflection) {
-          b.tableReflection.position.set(p.x, p.y + 0.009, p.z + 0.48);
-          b.tableReflection.visible = layout.rows <= 1 && (b.tableReflectionFactor || 0) > 0;
+        if (b.groundDecal) {
+          b.groundDecal.position.set(p.x, p.y + 0.015, p.z);
         }
       });
       if (isPouring) {
@@ -1772,44 +2067,22 @@ export class SceneManager {
           if (bottleMoved) {
             const liftDiv = this.currentRows >= 2 ? 0.46 : 0.65;
             const lift = Math.max(0, Math.min(1, (b.group.position.y - b.basePos.y) / liftDiv));
-            if (b.contactShadow) {
-              b.contactShadow.position.set(b.group.position.x, b.basePos.y + 0.012, b.basePos.z);
-              b.contactShadow.material.opacity = THREE.MathUtils.lerp(0.44, 0.22, lift);
-              const s = THREE.MathUtils.lerp(1.0, 0.84, lift);
-              b.contactShadow.scale.set(s, s, 1);
-            }
-            if (b.causticGlow) {
-              b.causticGlow.position.set(
-                b.group.position.x + this.causticOffset.x,
-                b.basePos.y + 0.018,
-                b.basePos.z + this.causticOffset.y
-              );
-              b.causticGlow.material.opacity = (b.causticBaseOpacity || 0) * THREE.MathUtils.lerp(1.0, 0.35, lift);
-              const cs = THREE.MathUtils.lerp(1.0, 0.86, lift);
-              b.causticGlow.scale.set(cs, cs, 1);
-            }
-            if (b.tableReflection) {
-              b.tableReflection.position.set(b.group.position.x, b.basePos.y + 0.009, b.basePos.z + 0.48);
-              b.tableReflection.material.opacity = (b.tableReflectionBaseOpacity || 0) * THREE.MathUtils.lerp(1.0, 0.18, lift);
-              const rs = THREE.MathUtils.lerp(1.0, 0.82, lift);
-              b.tableReflection.scale.set(rs, rs, 1);
+            if (b.groundDecal) {
+              b.groundDecal.position.set(b.group.position.x, b.basePos.y + 0.015, b.basePos.z);
+              const u = b.groundDecal.material.uniforms;
+              u.uShadowOpacity.value = THREE.MathUtils.lerp(0.44, 0.22, lift);
+              u.uShadowScale.value = THREE.MathUtils.lerp(1.0, 0.84, lift);
+              u.uCausticOpacity.value = (b.causticBaseOpacity || 0) * THREE.MathUtils.lerp(1.0, 0.35, lift);
+              u.uCausticScale.value = THREE.MathUtils.lerp(1.0, 0.86, lift);
             }
           }
         } else if (b === this.draggingBottle) {
-          if (b.contactShadow) {
-            b.contactShadow.material.opacity = THREE.MathUtils.lerp(b.contactShadow.material.opacity, 0.12, lerpFactor);
-            const s = THREE.MathUtils.lerp(b.contactShadow.scale.x, 0.72, lerpFactor);
-            b.contactShadow.scale.set(s, s, 1);
-          }
-          if (b.causticGlow) {
-            b.causticGlow.material.opacity = THREE.MathUtils.lerp(b.causticGlow.material.opacity, (b.causticBaseOpacity || 0) * 0.1, lerpFactor);
-            const cs = THREE.MathUtils.lerp(b.causticGlow.scale.x, 0.76, lerpFactor);
-            b.causticGlow.scale.set(cs, cs, 1);
-          }
-          if (b.tableReflection) {
-            b.tableReflection.material.opacity = THREE.MathUtils.lerp(b.tableReflection.material.opacity, (b.tableReflectionBaseOpacity || 0) * 0.05, lerpFactor);
-            const rs = THREE.MathUtils.lerp(b.tableReflection.scale.x, 0.74, lerpFactor);
-            b.tableReflection.scale.set(rs, rs, 1);
+          if (b.groundDecal?.material?.uniforms) {
+            const u = b.groundDecal.material.uniforms;
+            u.uShadowOpacity.value = THREE.MathUtils.lerp(u.uShadowOpacity.value, 0.12, lerpFactor);
+            u.uShadowScale.value = THREE.MathUtils.lerp(u.uShadowScale.value, 0.72, lerpFactor);
+            u.uCausticOpacity.value = THREE.MathUtils.lerp(u.uCausticOpacity.value, (b.causticBaseOpacity || 0) * 0.1, lerpFactor);
+            u.uCausticScale.value = THREE.MathUtils.lerp(u.uCausticScale.value, 0.76, lerpFactor);
           }
         }
 
@@ -1817,6 +2090,13 @@ export class SceneManager {
         b.liquid.updateSloshAndTilt(dt, b.group, b.isReceivingPour);
         b.liquid.updateRevealAnimations(dt);
         b.liquid.updateMysteryShimmer(elapsed, b.index, this.reducedMotion);
+
+        // Drive live caustic shimmer during slosh / active pouring
+        if (b.groundDecal?.material?.uniforms) {
+          const u = b.groundDecal.material.uniforms;
+          u.uTime.value = elapsed;
+          u.uSlosh.value = Math.min(1.0, Math.abs(b.liquid.sloshAngle) * 2.2 + (b.isReceivingPour ? 0.55 : 0.0));
+        }
 
         if (!this.reducedMotion && b.colorTargetRing && b.colorTargetRing.visible) {
           b.colorTargetRing.material.emissiveIntensity = 0.42 + (Math.sin(elapsed * 3.0 + b.index) * 0.5 + 0.5) * 0.42;
@@ -1844,6 +2124,8 @@ export class SceneManager {
             _instDummy.rotation.set(0, 0, 0);
             _instDummy.scale.setScalar(p.scale * b.group.scale.x);
             _instDummy.updateMatrix();
+            _instColor.set(b.liquid.getColorAtLevel(lvl));
+            this.bubbleMesh.setColorAt(bubbleWriteIdx, _instColor);
             this.bubbleMesh.setMatrixAt(bubbleWriteIdx++, _instDummy.matrix);
           }
         }
@@ -1857,6 +2139,7 @@ export class SceneManager {
         this.bubbleMesh.count = bubbleWriteIdx;
         if (bubbleWriteIdx > 0) {
           this.bubbleMesh.instanceMatrix.needsUpdate = true;
+          if (this.bubbleMesh.instanceColor) this.bubbleMesh.instanceColor.needsUpdate = true;
         }
       }
 
@@ -1947,7 +2230,15 @@ export class SceneManager {
         this.shadowsDirty = false;
       }
 
-      this.renderer.render(this.scene, this.camera);
+      if (this.currentRows <= 1 && (anyMoved || this.reflectionDirty)) {
+        this.renderPlanarReflection();
+      }
+
+      if (this.composer) {
+        this.composer.render();
+      } else {
+        this.renderer.render(this.scene, this.camera);
+      }
     };
 
     animate();

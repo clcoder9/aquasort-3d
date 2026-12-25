@@ -7,31 +7,31 @@ const LIQUID_PROFILES = {
     baseY: 0.22,
     totalHeight: 2.40,
     radialSegments: 32,
-    radii: [0.455, 0.455, 0.455, 0.455, 0.455]
+    radii: [0.492, 0.492, 0.492, 0.492, 0.492]
   },
   flask: {
     baseY: 0.16,
     totalHeight: 2.28,
     radialSegments: 32,
-    radii: [0.63, 0.64, 0.56, 0.48, 0.39]
+    radii: [0.66, 0.675, 0.585, 0.495, 0.395]
   },
   potion: {
     baseY: 0.20,
     totalHeight: 2.16,
     radialSegments: 32,
-    radii: [0.42, 0.65, 0.67, 0.60, 0.45]
+    radii: [0.45, 0.695, 0.715, 0.625, 0.46]
   },
   decanter: {
     baseY: 0.20,
     totalHeight: 2.36,
     radialSegments: 8,
-    radii: [0.48, 0.50, 0.49, 0.48, 0.46]
+    radii: [0.515, 0.535, 0.525, 0.51, 0.485]
   },
   chalice: {
     baseY: 0.96,
     totalHeight: 2.00,
     radialSegments: 32,
-    radii: [0.34, 0.52, 0.58, 0.55, 0.46]
+    radii: [0.38, 0.56, 0.61, 0.575, 0.485]
   }
 };
 
@@ -120,15 +120,10 @@ function getSharedLiquidGeometries(skin, capacity, radialSegments, radii, layerH
   const capGeo = markShared(new THREE.LatheGeometry(capPoints, radialSegments));
   const layerGeos = [];
   for (let i = 0; i < capacity; i++) {
-    layerGeos.push(markShared(new THREE.CylinderGeometry(radii[i + 1], radii[i], layerHeight * 1.003, radialSegments)));
-  }
-  const seamGeos = [];
-  const seamSegs = radialSegments === 8 ? 8 : 32;
-  for (let i = 0; i < capacity - 1; i++) {
-    seamGeos.push(markShared(new THREE.TorusGeometry(radii[i + 1] * 0.996, 0.0045, 6, seamSegs)));
+    layerGeos.push(markShared(new THREE.CylinderGeometry(radii[i + 1], radii[i], layerHeight * 1.004, radialSegments)));
   }
 
-  const geos = { capGeo, layerGeos, seamGeos };
+  const geos = { capGeo, layerGeos };
   LIQUID_GEO_CACHE.set(key, geos);
   return geos;
 }
@@ -192,7 +187,8 @@ export class LiquidMesh {
     this.topVisibleSlot = -1;
 
     this.layerMeshes = [];
-    this.seamMeshes = [];
+    this.layerUniforms = [];
+    this.slotColorHex = [];
     this.mysteryBadges = [];
     this.bubbleParticles = [];
     this.revealAnims = [];
@@ -289,7 +285,7 @@ export class LiquidMesh {
       side: THREE.DoubleSide
     });
     const mUniforms = this.meniscusUniforms;
-    capMat.customProgramCacheKey = () => 'aquasort-meniscus-v1';
+    capMat.customProgramCacheKey = () => 'aquasort-meniscus-v2';
     capMat.onBeforeCompile = (shader) => {
       shader.uniforms.uRippleTime = mUniforms.uRippleTime;
       shader.uniforms.uRippleStrength = mUniforms.uRippleStrength;
@@ -313,11 +309,19 @@ export class LiquidMesh {
           {
             float mR = length(vMeniscusXZ);
             // Capillary edge specular ring where liquid curves upward against glass
-            float capEdge = smoothstep(0.78, 0.99, mR) * 0.36;
-            // Gentle concentric ripples during active pours
-            float ripple = sin(mR * 26.0 - uRippleTime * 14.0) * (1.0 - smoothstep(0.0, 0.95, mR));
-            float rippleHighlight = max(0.0, ripple) * uRippleStrength * 0.28;
-            outgoingLight += mix(diffuseColor.rgb, vec3(1.0), 0.72) * (capEdge + rippleHighlight);
+            float capEdge = smoothstep(0.76, 0.99, mR) * 0.42;
+            // Subtle inner dark rim inside meniscus lip for realistic liquid depth
+            float capDepth = smoothstep(0.62, 0.84, mR) * (1.0 - smoothstep(0.86, 0.98, mR)) * 0.14;
+            outgoingLight *= (1.0 - capDepth);
+            // Animated concentric specular wave crests during active pours
+            float wavePhase = mR * 28.0 - uRippleTime * 16.0;
+            float ripple = sin(wavePhase) * (1.0 - smoothstep(0.0, 0.96, mR));
+            float rippleSlope = cos(wavePhase) * (1.0 - smoothstep(0.0, 0.96, mR));
+            float rippleHighlight = (max(0.0, ripple) * 0.28 + max(0.0, rippleSlope) * 0.14) * uRippleStrength;
+            // Compact aerated foam micro-ring around stream plunge center
+            float foamRing = exp(-pow((mR - 0.19) / 0.085, 2.0)) * uRippleStrength * 0.24;
+            float foamCore = (1.0 - smoothstep(0.0, 0.16, mR)) * uRippleStrength * 0.16;
+            outgoingLight += mix(diffuseColor.rgb, vec3(1.0), 0.78) * (capEdge + rippleHighlight + foamRing + foamCore);
           }
           #include <opaque_fragment>`
         );
@@ -327,23 +331,26 @@ export class LiquidMesh {
     this.meniscusMesh.renderOrder = 2;
     this.group.add(this.meniscusMesh);
 
-    const applyLiquidShader = (material) => {
-      material.customProgramCacheKey = () => 'aquasort-liquid-v2';
+    const applyLiquidShader = (material, layerUniforms) => {
+      material.customProgramCacheKey = () => 'aquasort-liquid-v3';
       material.onBeforeCompile = (shader) => {
         shader.uniforms.uSunDir = LIQUID_SHARED_UNIFORMS.uSunDir;
+        shader.uniforms.uHasLowerSeam = layerUniforms.uHasLowerSeam;
+        shader.uniforms.uHasUpperSeam = layerUniforms.uHasUpperSeam;
+        shader.uniforms.uLayerNormY = layerUniforms.uLayerNormY;
         shader.vertexShader = shader.vertexShader
           .replace(
             '#include <common>',
-            `#include <common>\nvarying vec2 vLiquidUv;`
+            `#include <common>\nuniform vec3 uSunDir;\nvarying vec2 vLiquidUv;\nvarying vec3 vSunDirView;`
           )
           .replace(
             '#include <begin_vertex>',
-            `#include <begin_vertex>\nvLiquidUv = uv;`
+            `#include <begin_vertex>\nvLiquidUv = uv;\nvSunDirView = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);`
           );
         shader.fragmentShader = shader.fragmentShader
           .replace(
             '#include <common>',
-            `#include <common>\nuniform vec3 uSunDir;\nvarying vec2 vLiquidUv;`
+            `#include <common>\nuniform float uHasLowerSeam;\nuniform float uHasUpperSeam;\nuniform vec2 uLayerNormY;\nvarying vec2 vLiquidUv;\nvarying vec3 vSunDirView;`
           )
           .replace(
             '#include <opaque_fragment>',
@@ -351,22 +358,50 @@ export class LiquidMesh {
             {
               vec3 aqViewDir = normalize(vViewPosition);
               vec3 aqN = normalize(normal);
+              vec3 aqSunV = normalize(vSunDirView);
               float aqNdotV = clamp(abs(dot(aqN, aqViewDir)), 0.0, 1.0);
+              vec3 baseCol = clamp(diffuseColor.rgb, vec3(0.03), vec3(0.98));
+
+              // Beer-Lambert spectral transmittance across cylinder chord thickness
+              vec3 absorption = vec3(1.0) - baseCol;
+              vec3 beer = exp(-absorption * mix(0.65, 2.1, aqNdotV));
+
               // TIR cylindrical volume: rich darkened refractive edge right inside the glass wall
-              float tirEdge = smoothstep(0.06, 0.44, aqNdotV);
-              outgoingLight *= mix(0.46, 1.06, tirEdge);
-              // Beer-Lambert saturated internal transmission glow in the thicker core
-              float coreGlow = pow(aqNdotV, 1.65) * 0.24;
-              outgoingLight += (diffuseColor.rgb * diffuseColor.rgb) * coreGlow;
+              float tirEdge = smoothstep(0.05, 0.42, aqNdotV);
+              outgoingLight *= mix(0.48, 1.04, tirEdge);
+
+              // Vertical skylight gradient: brighter near open meniscus, deeper toward heavy base
+              float heightFrac = clamp(mix(uLayerNormY.x, uLayerNormY.y, vLiquidUv.y), 0.0, 1.0);
+              outgoingLight *= mix(0.84, 1.12, smoothstep(0.0, 1.0, heightFrac));
+
+              // Beer-Lambert saturated internal core transmission glow
+              float coreGlow = pow(aqNdotV, 1.55) * 0.28;
+              outgoingLight += baseCol * beer * coreGlow;
+
+              // View-space normal-perturbed forward subsurface scattering (jewel backlit glow)
+              vec3 sssDir = normalize(-aqSunV + aqN * 0.45);
+              float sss = pow(clamp(dot(aqViewDir, sssDir), 0.0, 1.0), 2.8);
+              outgoingLight += mix(baseCol, vec3(1.0, 0.98, 0.92), 0.12) * beer * sss * 0.44;
+
+              // Opposite-side refracted lens caustic crescent focused inside the fluid
+              float lensSide = clamp(dot(aqN.xy, -aqSunV.xy), 0.0, 1.0);
+              float lensCrescent = pow(lensSide, 3.0) * smoothstep(0.18, 0.72, aqNdotV) * 0.24;
+              outgoingLight += mix(baseCol, vec3(1.0), 0.32) * beer * lensCrescent;
+
               // Thin refractive wall catchlight at extreme grazing angle
-              float wallRim = pow(1.0 - aqNdotV, 4.5) * 0.24;
-              outgoingLight += mix(diffuseColor.rgb, vec3(1.0), 0.35) * wallRim;
-              // Subtle sun-aligned backlit subsurface warmth
-              float aqBacklit = pow(max(0.0, dot(aqViewDir, normalize(vec3(-uSunDir.x * 0.5, -0.35, 0.85)))), 3.0);
-              outgoingLight += (diffuseColor.rgb * diffuseColor.rgb) * aqBacklit * 0.14;
-              // Subtle optical boundary shading between stacked liquid layers
-              float seamShade = smoothstep(0.0, 0.08, vLiquidUv.y) * smoothstep(1.0, 0.92, vLiquidUv.y);
-              outgoingLight *= mix(0.86, 1.0, seamShade);
+              float wallRim = pow(1.0 - aqNdotV, 4.6) * 0.24;
+              outgoingLight += mix(baseCol, vec3(1.0), 0.42) * wallRim;
+
+              // Soft optical interfacial meniscus sheen between distinct liquid colors (no hard black rings)
+              float lowDist = vLiquidUv.y;
+              float highDist = 1.0 - vLiquidUv.y;
+              float lowBand = (1.0 - smoothstep(0.0, 0.075, lowDist)) * uHasLowerSeam;
+              float highBand = (1.0 - smoothstep(0.0, 0.075, highDist)) * uHasUpperSeam;
+              float seamDark = max(lowBand, highBand);
+              outgoingLight *= mix(1.0, 0.72, seamDark * 0.75);
+              float lowSheen = exp(-pow((lowDist - 0.042) / 0.018, 2.0)) * uHasLowerSeam;
+              float highSheen = exp(-pow((highDist - 0.032) / 0.016, 2.0)) * uHasUpperSeam;
+              outgoingLight += mix(baseCol, vec3(1.0), 0.52) * max(lowSheen, highSheen) * 0.16;
             }
             #include <opaque_fragment>`
           );
@@ -374,17 +409,24 @@ export class LiquidMesh {
     };
 
     for (let i = 0; i < this.maxCapacity; i++) {
+      const lUniforms = {
+        uHasLowerSeam: { value: 0.0 },
+        uHasUpperSeam: { value: 0.0 },
+        uLayerNormY: { value: new THREE.Vector2(i / this.maxCapacity, (i + 1) / this.maxCapacity) }
+      };
+      this.layerUniforms.push(lUniforms);
+
       const mat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        roughness: 0.05,
-        metalness: 0.02,
-        envMapIntensity: 1.35,
+        roughness: 0.08,
+        metalness: 0.0,
+        envMapIntensity: 0.65,
         emissive: 0x000000,
         emissiveIntensity: 0.04,
         clippingPlanes: [this.clipPlane],
         side: THREE.DoubleSide
       });
-      applyLiquidShader(mat);
+      applyLiquidShader(mat, lUniforms);
 
       const mesh = new THREE.Mesh(geos.layerGeos[i], mat);
       mesh.position.y = this.baseY + (i + 0.5) * this.layerHeight;
@@ -412,22 +454,6 @@ export class LiquidMesh {
       this.group.add(badge);
       this.mysteryBadges.push(badge);
     }
-
-    // Opaque razor-thin dark refractive interface hairline so it sits inside glass transmission
-    const seamMat = new THREE.MeshBasicMaterial({
-      color: 0x0a0f1a,
-      transparent: false,
-      clippingPlanes: [this.clipPlane]
-    });
-    for (let i = 0; i < this.maxCapacity - 1; i++) {
-      const seam = new THREE.Mesh(geos.seamGeos[i], seamMat);
-      seam.rotation.x = Math.PI / 2;
-      seam.position.y = this.baseY + (i + 1) * this.layerHeight;
-      seam.visible = false;
-      seam.renderOrder = 1;
-      this.group.add(seam);
-      this.seamMeshes.push(seam);
-    }
   }
 
   initBubbles() {
@@ -435,12 +461,18 @@ export class LiquidMesh {
     for (let i = 0; i < 6; i++) {
       this.bubbleParticles.push({
         angle: (i / 6) * Math.PI * 2 + Math.random() * 0.6,
-        distFrac: 1.004 + Math.random() * 0.008,
+        distFrac: 0.955 + Math.random() * 0.035,
         speed: 0.18 + Math.random() * 0.24,
         phase: Math.random(),
         scale: 0.42 + Math.random() * 0.36
       });
     }
+  }
+
+  getColorAtLevel(lvl) {
+    if (!this.slotColorHex || this.slotColorHex.length === 0) return '#e2e8f0';
+    const idx = Math.max(0, Math.min(this.maxCapacity - 1, Math.floor(lvl)));
+    return this.slotColorHex[idx] || '#e2e8f0';
   }
 
   update(segments) {
@@ -499,11 +531,23 @@ export class LiquidMesh {
     }
 
     this.topVisibleSlot = topSlot;
+    const totalLevels = Math.max(0.01, level);
 
-    for (let i = 0; i < this.seamMeshes.length; i++) {
-      const lower = slotVisuals[i];
-      const upper = slotVisuals[i + 1];
-      this.seamMeshes[i].visible = Boolean(lower && upper && lower.key !== upper.key);
+    for (let i = 0; i < this.maxCapacity; i++) {
+      const curr = slotVisuals[i];
+      const lower = i > 0 ? slotVisuals[i - 1] : null;
+      const upper = i < this.maxCapacity - 1 ? slotVisuals[i + 1] : null;
+      const u = this.layerUniforms[i];
+      if (u) {
+        u.uHasLowerSeam.value = (curr && lower && curr.key !== lower.key) ? 1.0 : 0.0;
+        u.uHasUpperSeam.value = (curr && upper && curr.key !== upper.key) ? 1.0 : 0.0;
+        const frac = curr ? Math.min(1, Math.max(0.001, level - i)) : 1.0;
+        u.uLayerNormY.value.set(
+          Math.max(0, Math.min(1, i / totalLevels)),
+          Math.max(0, Math.min(1, (i + frac) / totalLevels))
+        );
+      }
+      this.slotColorHex[i] = curr ? curr.hex : null;
     }
 
     if (level > 0.02) {
@@ -559,7 +603,10 @@ export class LiquidMesh {
 
     const bottleRotZ = bottleGroup ? bottleGroup.rotation.z : 0;
     const rawAngle = -bottleRotZ + this.sloshAngle;
-    const maxTilt = this.currentFloatLevel < 1.1 ? 0.62 : 0.84;
+    const isSteepPour = Math.abs(bottleRotZ) > 0.45;
+    const maxTilt = isSteepPour
+      ? (this.currentFloatLevel < 0.8 ? 0.96 : 1.18)
+      : (this.currentFloatLevel < 1.1 ? 0.62 : 0.84);
     const planeAngle = THREE.MathUtils.clamp(rawAngle, -maxTilt, maxTilt);
 
     if (this.currentFloatLevel > 0.02 && Math.abs(planeAngle) > 0.008 && bottleGroup) {
@@ -571,8 +618,8 @@ export class LiquidMesh {
         const topMesh = this.layerMeshes[this.topVisibleSlot];
         const baseFrac = topMesh.userData.baseFrac || 1;
         const baseTopY = this.baseY + (this.topVisibleSlot + baseFrac) * this.layerHeight;
-        const extra = Math.min(0.48, r * Math.tan(Math.abs(planeAngle)) + 0.05);
-        const targetTopY = Math.min(3.38, baseTopY + extra);
+        const extra = Math.min(0.68, r * Math.tan(Math.min(1.16, Math.abs(planeAngle))) + 0.05);
+        const targetTopY = Math.min(3.55, baseTopY + extra);
         const baseBottomY = this.baseY + this.topVisibleSlot * this.layerHeight;
         const newHeight = Math.max(0.001, targetTopY - baseBottomY);
         topMesh.scale.y = newHeight / this.layerHeight;
@@ -581,7 +628,7 @@ export class LiquidMesh {
         const baseRadiusAtTop = this.getRadiusAtLevel(this.topVisibleSlot + baseFrac);
         const targetRadiusAtTop = this.getRadiusAtLevel((targetTopY - this.baseY) / this.layerHeight);
         const radialScale = baseRadiusAtTop > 0.05
-          ? THREE.MathUtils.clamp(targetRadiusAtTop / baseRadiusAtTop, 0.86, 1.0)
+          ? THREE.MathUtils.clamp(targetRadiusAtTop / baseRadiusAtTop, 0.78, 1.0)
           : 1.0;
         topMesh.scale.x = radialScale;
         topMesh.scale.z = radialScale;
@@ -597,13 +644,13 @@ export class LiquidMesh {
 
       // Keep a glossy elliptical surface cap visible across gentle slosh & steep pour angles
       // without poking past the inner bottle wall or base
-      const cosA = Math.max(0.52, Math.cos(planeAngle));
+      const cosA = Math.max(0.38, Math.cos(planeAngle));
       const sinAbs = Math.abs(Math.sin(planeAngle));
       const safeRadius = this.getRadiusAtLevel(
         Math.max(0, (surfaceY - this.baseY) / this.layerHeight)
       );
-      const maxInnerR = Math.max(0.18, safeRadius * 0.96);
-      const ellipseX = THREE.MathUtils.clamp(maxInnerR / cosA, maxInnerR, maxInnerR * 1.18);
+      const maxInnerR = Math.max(0.16, safeRadius * 0.94);
+      const ellipseX = THREE.MathUtils.clamp(maxInnerR / cosA, maxInnerR, maxInnerR * 1.16);
       const lowestEdgeY = surfaceY - ellipseX * sinAbs;
       const capYOffset = lowestEdgeY < this.baseY + 0.04 ? (this.baseY + 0.04 - lowestEdgeY) * 0.45 : 0;
       const clampedScaleX = Math.min(ellipseX, Math.max(0.12, (surfaceY + capYOffset - (this.baseY + 0.02)) / Math.max(0.25, sinAbs)));
@@ -613,9 +660,9 @@ export class LiquidMesh {
         this.meniscusMesh.position.y = surfaceY + capYOffset - 0.01;
         this.meniscusMesh.rotation.z = planeAngle;
         this.meniscusMesh.scale.set(
-          THREE.MathUtils.clamp(clampedScaleX, maxInnerR * 0.55, maxInnerR * 1.04),
+          THREE.MathUtils.clamp(clampedScaleX, maxInnerR * 0.45, maxInnerR * 1.02),
           1,
-          maxInnerR * 0.97
+          maxInnerR * 0.95
         );
       }
     } else {
@@ -679,13 +726,6 @@ export class LiquidMesh {
     this.mysteryBadges.forEach((badge) => {
       if (badge.material && !badge.material.userData?.shared) badge.material.dispose();
     });
-    if (this.seamMeshes.length > 0) {
-      const sharedSeamMat = this.seamMeshes[0].material;
-      this.seamMeshes.forEach((seam) => {
-        if (seam.geometry && !seam.geometry.userData?.shared) seam.geometry.dispose();
-      });
-      if (sharedSeamMat && !sharedSeamMat.userData?.shared) sharedSeamMat.dispose();
-    }
     if (this.meniscusMesh) {
       if (this.meniscusMesh.geometry && !this.meniscusMesh.geometry.userData?.shared) {
         this.meniscusMesh.geometry.dispose();

@@ -7,8 +7,8 @@ export const ENV_THEMES = [
     id: 'kitchen',
     name: 'Sunlit Marble Kitchen',
     image: './backgrounds/bg_kitchen.jpg',
-    sunPosition: [-10, 14, 9],
-    rimPosition: [9, 9, -6],
+    sunPosition: [-12, 13, 3.5],
+    rimPosition: [9, 8, -5],
     sunColor: 0xfff5e4,
     sunIntensity: 2.35,
     hemiSkyColor: 0xfff8ee,
@@ -18,12 +18,15 @@ export const ENV_THEMES = [
     ambientIntensity: 0.16,
     rimColor: 0xffdfba,
     rimIntensity: 0.85,
-    tableReflectivity: 0.28,
+    shadowColor: 0x2d2218,
+    shadowOpacity: 0.24,
+    tableReflectivity: 0.30,
+    tableRoughness: 0.14,
     dofTableStart: 0.66,
     pmremHotspots: [
-      { color: 0xfff8eb, intensity: 4.2, pos: [-9.2, 2.2, 3.0], rot: [0, Math.PI / 2.2, 0], size: [3.6, 11] },
-      { color: 0xfffaf0, intensity: 2.0, pos: [0, 8.8, 2.5], rot: [Math.PI / 2, 0, 0], size: [10, 4.5] },
-      { color: 0xffe6c2, intensity: 1.35, pos: [9.2, 2.5, 2.0], rot: [0, -Math.PI / 2.2, 0], size: [2.4, 10] }
+      { color: 0xfff8eb, intensity: 2.4, pos: [-9.2, 2.2, 2.2], rot: [0, Math.PI / 2.2, 0], size: [3.6, 11] },
+      { color: 0xfffaf0, intensity: 1.2, pos: [0, 8.8, 2.0], rot: [Math.PI / 2, 0, 0], size: [10, 4.5] },
+      { color: 0xffe6c2, intensity: 0.85, pos: [9.2, 2.5, 1.5], rot: [0, -Math.PI / 2.2, 0], size: [2.4, 10] }
     ],
     envColors: {
       shell: 0x1e222a,
@@ -43,23 +46,26 @@ export const ENV_THEMES = [
     id: 'zen',
     name: 'Bamboo Zen Garden',
     image: './backgrounds/bg_zen.jpg',
-    sunPosition: [-4, 17, 9],
-    rimPosition: [7, 8, -7],
+    sunPosition: [7, 16, -4],
+    rimPosition: [-8, 10, 8],
     sunColor: 0xf4fff5,
-    sunIntensity: 2.2,
+    sunIntensity: 2.25,
     hemiSkyColor: 0xdff7e8,
     hemiGroundColor: 0x2a3b3c,
-    hemiIntensity: 0.65,
+    hemiIntensity: 0.72,
     ambientColor: 0xd8f0e0,
     ambientIntensity: 0.15,
     rimColor: 0xbbe8f8,
-    rimIntensity: 0.95,
-    tableReflectivity: 0.42,
+    rimIntensity: 1.05,
+    shadowColor: 0x071316,
+    shadowOpacity: 0.30,
+    tableReflectivity: 0.48,
+    tableRoughness: 0.22,
     dofTableStart: 0.68,
     pmremHotspots: [
-      { color: 0xf0fff4, intensity: 4.0, pos: [-3.2, 7.6, 2.0], rot: [Math.PI / 2.6, 0, 0], size: [5.5, 6.0] },
-      { color: 0xdbeafe, intensity: 1.7, pos: [8.8, 3.5, 2.5], rot: [0, -Math.PI / 2.2, 0], size: [2.6, 10] },
-      { color: 0xbbf7d0, intensity: 1.8, pos: [0, 4.5, -10], rot: [0, 0, 0], size: [12, 3.5] }
+      { color: 0xf0fff4, intensity: 2.6, pos: [4.5, 8.0, -4.5], rot: [Math.PI / 2.4, 0, 0], size: [6.0, 5.5] },
+      { color: 0xdbeafe, intensity: 1.15, pos: [-8.6, 3.6, 3.0], rot: [0, Math.PI / 2.2, 0], size: [2.8, 10] },
+      { color: 0xbbf7d0, intensity: 1.25, pos: [1.5, 4.8, -10], rot: [0, 0, 0], size: [12, 3.5] }
     ],
     envColors: {
       shell: 0x121d20,
@@ -79,7 +85,7 @@ export const ENV_THEMES = [
     id: 'greenhouse',
     name: 'Botanical Greenhouse',
     image: './backgrounds/bg_greenhouse.jpg',
-    sunPosition: [-10, 15, 10],
+    sunPosition: [-11, 15, 5],
     rimPosition: [8, 9, -6],
     sunColor: 0xfff6d9,
     sunIntensity: 2.3,
@@ -90,12 +96,15 @@ export const ENV_THEMES = [
     ambientIntensity: 0.16,
     rimColor: 0xd9f2e0,
     rimIntensity: 0.9,
-    tableReflectivity: 0.16,
+    shadowColor: 0x2a1d11,
+    shadowOpacity: 0.26,
+    tableReflectivity: 0.14,
+    tableRoughness: 0.42,
     dofTableStart: 0.70,
     pmremHotspots: [
-      { color: 0xfffbe6, intensity: 4.2, pos: [-9.2, 3.0, 3.0], rot: [0, Math.PI / 2.2, 0], size: [3.8, 11.5] },
-      { color: 0xfef9c3, intensity: 2.6, pos: [0, 8.8, 1.5], rot: [Math.PI / 2, 0, 0], size: [11, 5.0] },
-      { color: 0xdcfce7, intensity: 1.35, pos: [9.2, 2.0, -2.0], rot: [0, -Math.PI / 2.2, 0], size: [2.4, 10] }
+      { color: 0xfffbe6, intensity: 2.4, pos: [-9.2, 3.0, 2.5], rot: [0, Math.PI / 2.2, 0], size: [3.8, 11.5] },
+      { color: 0xfef9c3, intensity: 1.5, pos: [0, 8.8, 1.5], rot: [Math.PI / 2, 0, 0], size: [11, 5.0] },
+      { color: 0xdcfce7, intensity: 0.85, pos: [9.2, 2.0, -2.0], rot: [0, -Math.PI / 2.2, 0], size: [2.4, 10] }
     ],
     envColors: {
       shell: 0x16221c,
@@ -129,13 +138,39 @@ function processBackgroundImage(image, theme = ENV_THEMES[0]) {
   canvas.height = height;
   const ctx = canvas.getContext('2d');
 
-  // Distant creamy bokeh pass
-  ctx.filter = 'blur(4.5px) brightness(0.91) contrast(0.99) saturate(0.96)';
-  const pad = 16;
-  ctx.drawImage(image, -pad, -pad, width + pad * 2, height + pad * 2);
+  // 3-tier progressive optical DoF composite eliminates Orton halo ghosting at the tabletop horizon
+  const rampStart = Math.max(0.05, dofTableStart - 0.14);
+
+  // Tier 1: Distant creamy bokeh pass
+  ctx.filter = 'blur(6.5px) brightness(0.90) contrast(0.99) saturate(0.95)';
+  const farPad = 20;
+  ctx.drawImage(image, -farPad, -farPad, width + farPad * 2, height + farPad * 2);
   ctx.filter = 'none';
 
-  // Vertical-gradient shallow-DoF composite keeping foreground tabletop crisp
+  // Tier 2: Midground optical transition blur
+  const midCanvas = document.createElement('canvas');
+  midCanvas.width = width;
+  midCanvas.height = height;
+  const mCtx = midCanvas.getContext('2d');
+  mCtx.filter = 'blur(2.4px) brightness(0.93) contrast(1.01) saturate(0.99)';
+  const midPad = 10;
+  mCtx.drawImage(image, -midPad, -midPad, width + midPad * 2, height + midPad * 2);
+  mCtx.filter = 'none';
+
+  mCtx.globalCompositeOperation = 'destination-in';
+  const midMask = mCtx.createLinearGradient(0, 0, 0, height);
+  const midStart = Math.max(0.02, rampStart - 0.10);
+  const midFull = Math.min(0.96, dofTableStart);
+  midMask.addColorStop(0, 'rgba(0, 0, 0, 0)');
+  midMask.addColorStop(midStart, 'rgba(0, 0, 0, 0)');
+  midMask.addColorStop(midFull, 'rgba(0, 0, 0, 1)');
+  midMask.addColorStop(1, 'rgba(0, 0, 0, 1)');
+  mCtx.fillStyle = midMask;
+  mCtx.fillRect(0, 0, width, height);
+  mCtx.globalCompositeOperation = 'source-over';
+  ctx.drawImage(midCanvas, 0, 0);
+
+  // Tier 3: Crisp foreground tabletop pass
   const sharpCanvas = document.createElement('canvas');
   sharpCanvas.width = width;
   sharpCanvas.height = height;
@@ -146,15 +181,15 @@ function processBackgroundImage(image, theme = ENV_THEMES[0]) {
 
   sCtx.globalCompositeOperation = 'destination-in';
   const maskGrad = sCtx.createLinearGradient(0, 0, 0, height);
-  const rampStart = Math.max(0.05, dofTableStart - 0.14);
+  const sharpStart = Math.max(0.04, dofTableStart - 0.06);
+  const sharpFull = Math.min(0.98, dofTableStart + 0.04);
   maskGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
-  maskGrad.addColorStop(rampStart, 'rgba(0, 0, 0, 0)');
-  maskGrad.addColorStop(dofTableStart, 'rgba(0, 0, 0, 1)');
+  maskGrad.addColorStop(sharpStart, 'rgba(0, 0, 0, 0)');
+  maskGrad.addColorStop(sharpFull, 'rgba(0, 0, 0, 1)');
   maskGrad.addColorStop(1, 'rgba(0, 0, 0, 1)');
   sCtx.fillStyle = maskGrad;
   sCtx.fillRect(0, 0, width, height);
   sCtx.globalCompositeOperation = 'source-over';
-
   ctx.drawImage(sharpCanvas, 0, 0);
 
   // Subtle edge vignette for natural studio depth (keeps foreground & flasks bright)

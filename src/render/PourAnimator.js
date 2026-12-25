@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const TUBULAR_SEGMENTS = 30;
 const RADIAL_SEGMENTS = 12;
 
@@ -25,6 +26,7 @@ const _altFallback = new THREE.Vector3(1, 0, 0);
 const _whiteColor = new THREE.Color(0xffffff);
 const _tmpDonorBase = new THREE.Vector3();
 const _tmpRotatedLip = new THREE.Vector3();
+const _dropVel = new THREE.Vector3();
 const _dropDummy = new THREE.Object3D();
 const DROPLET_COUNT = 10;
 
@@ -40,15 +42,11 @@ function createSplashRippleTexture() {
   const cx = size * 0.5;
   const cy = size * 0.5;
 
-  // Soft concentric water-ripple rings
-  const grad = ctx.createRadialGradient(cx, cy, size * 0.04, cx, cy, size * 0.5);
-  grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.45)');
-  grad.addColorStop(0.18, 'rgba(255, 255, 255, 0.06)');
-  grad.addColorStop(0.32, 'rgba(255, 255, 255, 0.85)');
-  grad.addColorStop(0.42, 'rgba(255, 255, 255, 0.08)');
-  grad.addColorStop(0.58, 'rgba(255, 255, 255, 0.52)');
-  grad.addColorStop(0.70, 'rgba(255, 255, 255, 0.05)');
-  grad.addColorStop(0.84, 'rgba(255, 255, 255, 0.24)');
+  // Compact aerated impact foam glow (concentric ripples handled by meniscus shader)
+  const grad = ctx.createRadialGradient(cx, cy, size * 0.02, cx, cy, size * 0.48);
+  grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.82)');
+  grad.addColorStop(0.28, 'rgba(255, 255, 255, 0.42)');
+  grad.addColorStop(0.55, 'rgba(255, 255, 255, 0.14)');
   grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
@@ -170,7 +168,7 @@ export class PourAnimator {
       opacity: 0.96
     });
     const streamUniforms = this.streamUniforms;
-    mat.customProgramCacheKey = () => 'aquasort-stream-v2';
+    mat.customProgramCacheKey = () => 'aquasort-stream-v3';
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uFlowTime = streamUniforms.uFlowTime;
       shader.vertexShader = shader.vertexShader
@@ -193,16 +191,19 @@ export class PourAnimator {
           {
             vec3 sViewDir = normalize(vViewPosition);
             float sNdotV = clamp(abs(dot(normalize(normal), sViewDir)), 0.0, 1.0);
-            // Beer-Lambert edge depth for a glossy rounded liquid ribbon
-            float sEdgeDepth = smoothstep(0.08, 0.52, sNdotV);
-            outgoingLight *= mix(0.56, 1.08, sEdgeDepth);
-            // Scrolling glossy flow streaks & micro-foam highlights along the stream
-            float streak1 = sin(vStreamUv.x * 22.0 - uFlowTime * 14.0 + vStreamUv.y * 6.28318);
-            float streak2 = sin(vStreamUv.x * 38.0 - uFlowTime * 21.0 - vStreamUv.y * 12.56636);
-            float highlight = smoothstep(0.58, 0.98, streak1) * 0.28 + smoothstep(0.70, 0.99, streak2) * 0.18;
-            float tipFoam = smoothstep(0.78, 1.0, vStreamUv.x) * 0.24;
+            vec3 sBase = clamp(diffuseColor.rgb, vec3(0.03), vec3(0.98));
+            // Beer-Lambert core translucency brightening & edge depth for a glossy rounded ribbon
+            vec3 sBeer = exp(-(vec3(1.0) - sBase) * mix(0.55, 1.75, sNdotV));
+            float sEdgeDepth = smoothstep(0.08, 0.50, sNdotV);
+            outgoingLight *= mix(0.54, 1.06, sEdgeDepth);
+            outgoingLight += sBase * sBeer * pow(sNdotV, 1.6) * 0.28;
+            // Tighter helical refractive glints & scrolling glossy flow streaks along the stream
+            float h1 = sin(vStreamUv.x * 26.0 - uFlowTime * 16.0 + vStreamUv.y * 6.28318 * 2.0);
+            float h2 = sin(vStreamUv.x * 42.0 - uFlowTime * 24.0 - vStreamUv.y * 6.28318 * 3.0);
+            float highlight = smoothstep(0.68, 0.99, h1) * 0.32 + smoothstep(0.76, 0.995, h2) * 0.22;
+            float tipFoam = smoothstep(0.80, 1.0, vStreamUv.x) * 0.24;
             float sFresnel = pow(1.0 - sNdotV, 3.2) * 0.30;
-            outgoingLight += mix(diffuseColor.rgb, vec3(1.0), 0.78) * (highlight + tipFoam + sFresnel);
+            outgoingLight += mix(sBase, vec3(1.0), 0.80) * (highlight + tipFoam + sFresnel);
           }
           #include <opaque_fragment>`
         );
@@ -319,11 +320,12 @@ export class PourAnimator {
       _prevNorm.copy(_norm);
       _binorm.crossVectors(_tan, _norm).normalize();
 
-      // Natural gravitational thinning + subtle living fluid ripple along the falling column
+      // Natural gravitational thinning + slight lip-cling flare where liquid curls over the rim
       const ripple = this.reducedMotion
         ? 1.0
         : 1.0 + Math.sin(u * 15 - elapsedMs * 0.022) * 0.065 * Math.sin(u * Math.PI);
-      const ringRadius = radius * THREE.MathUtils.lerp(1.0, 0.72, u) * ripple;
+      const lipFlare = u < 0.10 ? 1.0 + (1.0 - u / 0.10) * 0.22 : 1.0;
+      const ringRadius = radius * THREE.MathUtils.lerp(1.0, 0.72, u) * ripple * lipFlare;
 
       for (let j = 0; j <= RADIAL_SEGMENTS; j++) {
         const theta = (j / RADIAL_SEGMENTS) * Math.PI * 2;
@@ -348,13 +350,13 @@ export class PourAnimator {
     normAttr.needsUpdate = true;
 
     if (this.splashRingMesh) {
-      const pulse = (Math.sin(elapsedMs * 0.025) + 1) * 0.5;
+      const pulse = (Math.sin(elapsedMs * 0.028) + 1) * 0.5;
       this.splashRingMesh.visible = true;
-      this.splashRingMesh.position.set(surfacePoint.x, surfacePoint.y + 0.025, surfacePoint.z);
-      const scale = 0.65 + pulse * 0.95;
+      this.splashRingMesh.position.set(surfacePoint.x, surfacePoint.y + 0.024, surfacePoint.z);
+      const scale = 0.28 + pulse * 0.18;
       this.splashRingMesh.scale.set(scale, scale, 1);
-      this.splashRingMesh.material.color.set(colorHex);
-      this.splashRingMesh.material.opacity = 0.55 - pulse * 0.30;
+      this.splashRingMesh.material.color.set(colorHex).lerp(_whiteColor, 0.35);
+      this.splashRingMesh.material.opacity = 0.26 - pulse * 0.10;
     }
 
     if (this.dropletInstanced && this.dropletMat && !this.reducedMotion) {
@@ -366,16 +368,31 @@ export class PourAnimator {
         const meta = this.dropletMeta[i];
         const cycle = (sec * meta.speed + meta.phaseOffset) % 1;
         const radialDist = 0.04 + cycle * meta.maxRadius;
+        const ang = meta.angle + sec * 0.85;
+        const cosA = Math.cos(ang);
+        const sinA = Math.sin(ang);
         // Parabolic gravity hop inside receiving bottle neck
         const arcHeight = 4 * cycle * (1 - cycle) * meta.peakHeight;
-        const s = Math.max(0.22, 1.0 - cycle * 0.68);
+        // Analytical instantaneous 3D velocity for teardrop stretching & orientation
+        const vx = cosA * meta.maxRadius * meta.speed - sinA * radialDist * 0.85;
+        const vy = 4 * (1 - 2 * cycle) * meta.peakHeight * meta.speed;
+        const vz = sinA * meta.maxRadius * meta.speed + cosA * radialDist * 0.85;
+        _dropVel.set(vx, vy, vz);
+        const speedMag = _dropVel.length();
+        if (speedMag > 1e-4) {
+          _dropVel.divideScalar(speedMag);
+          _dropDummy.quaternion.setFromUnitVectors(Y_AXIS, _dropVel);
+        } else {
+          _dropDummy.quaternion.identity();
+        }
+        const s = Math.max(0.24, 1.0 - cycle * 0.65);
+        const stretch = Math.min(1.45, speedMag * 0.42);
         _dropDummy.position.set(
-          surfacePoint.x + Math.cos(meta.angle + sec * 0.85) * radialDist,
+          surfacePoint.x + cosA * radialDist,
           surfacePoint.y + 0.025 + arcHeight,
-          surfacePoint.z + Math.sin(meta.angle + sec * 0.85) * radialDist
+          surfacePoint.z + sinA * radialDist
         );
-        _dropDummy.rotation.set(0, 0, 0);
-        _dropDummy.scale.setScalar(s);
+        _dropDummy.scale.set(s * 0.72, s * (1.0 + stretch), s * 0.72);
         _dropDummy.updateMatrix();
         this.dropletInstanced.setMatrixAt(i, _dropDummy.matrix);
       }
@@ -440,17 +457,8 @@ export class PourAnimator {
       this.activeDonor.group.position.copy(this.activeDonor.basePos);
       this.activeDonor.group.rotation.set(0, 0, 0);
       this.activeDonor.targetY = this.activeDonor.basePos.y;
-      if (this.activeDonor.contactShadow) {
-        this.activeDonor.contactShadow.scale.set(1, 1, 1);
-        this.activeDonor.contactShadow.material.opacity = 0.44;
-      }
-      if (this.activeDonor.causticGlow) {
-        this.activeDonor.causticGlow.scale.set(1, 1, 1);
-        this.activeDonor.causticGlow.material.opacity = this.activeDonor.causticBaseOpacity || 0;
-      }
-      if (this.activeDonor.tableReflection) {
-        this.activeDonor.tableReflection.scale.set(1, 1, 1);
-        this.activeDonor.tableReflection.material.opacity = this.activeDonor.tableReflectionBaseOpacity || 0;
+      if (this.activeDonor.setGroundLift) {
+        this.activeDonor.setGroundLift(0);
       }
     }
     if (this.activeReceiver) {
@@ -462,23 +470,8 @@ export class PourAnimator {
 
   _setShadowForLift(donorBottle, liftRatio) {
     const clamped = Math.max(0, Math.min(1, liftRatio));
-    const shadow = donorBottle.contactShadow;
-    const caustic = donorBottle.causticGlow;
-    if (shadow) {
-      shadow.material.opacity = THREE.MathUtils.lerp(0.44, 0.12, clamped);
-      const s = THREE.MathUtils.lerp(1.0, 0.72, clamped);
-      shadow.scale.set(s, s, 1);
-    }
-    if (caustic) {
-      caustic.material.opacity = (donorBottle.causticBaseOpacity || 0) * THREE.MathUtils.lerp(1.0, 0.1, clamped);
-      const cs = THREE.MathUtils.lerp(1.0, 0.78, clamped);
-      caustic.scale.set(cs, cs, 1);
-    }
-    const reflection = donorBottle.tableReflection;
-    if (reflection) {
-      reflection.material.opacity = (donorBottle.tableReflectionBaseOpacity || 0) * THREE.MathUtils.lerp(1.0, 0.05, clamped);
-      const rs = THREE.MathUtils.lerp(1.0, 0.75, clamped);
-      reflection.scale.set(rs, rs, 1);
+    if (donorBottle.setGroundLift) {
+      donorBottle.setGroundLift(clamped);
     }
   }
 

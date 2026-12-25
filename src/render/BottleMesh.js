@@ -25,7 +25,8 @@ const SKIN_SPECS = {
       [0.535, 3.635],
       [0.505, 3.665],
       [0.455, 3.672],
-      [0.405, 3.65]
+      [0.405, 3.65],
+      [0.39, 3.52]
     ]
   },
   flask: {
@@ -49,7 +50,8 @@ const SKIN_SPECS = {
       [0.48, 3.635],
       [0.44, 3.665],
       [0.385, 3.67],
-      [0.34, 3.645]
+      [0.34, 3.645],
+      [0.32, 3.52]
     ]
   },
   potion: {
@@ -73,7 +75,8 @@ const SKIN_SPECS = {
       [0.48, 3.635],
       [0.435, 3.665],
       [0.38, 3.67],
-      [0.335, 3.645]
+      [0.335, 3.645],
+      [0.315, 3.52]
     ]
   },
   decanter: {
@@ -96,7 +99,8 @@ const SKIN_SPECS = {
       [0.50, 3.635],
       [0.455, 3.665],
       [0.40, 3.67],
-      [0.355, 3.645]
+      [0.355, 3.645],
+      [0.335, 3.52]
     ]
   },
   chalice: {
@@ -123,14 +127,19 @@ const SKIN_SPECS = {
       [0.535, 3.635],
       [0.495, 3.665],
       [0.445, 3.668],
-      [0.415, 3.64]
+      [0.415, 3.64],
+      [0.395, 3.51]
     ]
   }
 };
 
 const FRESNEL_VERTEX_SHADER = /* glsl */ `
+  uniform vec3 uKeyLightDir;
+  uniform vec3 uRimLightDir;
   varying vec3 vNormal;
   varying vec3 vViewDir;
+  varying vec3 vKeyDirView;
+  varying vec3 vRimDirView;
   varying float vPosY;
 
   void main() {
@@ -138,6 +147,8 @@ const FRESNEL_VERTEX_SHADER = /* glsl */ `
     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
     vNormal = normalize(normalMatrix * normal);
     vViewDir = normalize(-mvPos.xyz);
+    vKeyDirView = normalize((viewMatrix * vec4(uKeyLightDir, 0.0)).xyz);
+    vRimDirView = normalize((viewMatrix * vec4(uRimLightDir, 0.0)).xyz);
     gl_Position = projectionMatrix * mvPos;
   }
 `;
@@ -145,9 +156,10 @@ const FRESNEL_VERTEX_SHADER = /* glsl */ `
 const FRESNEL_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uKeyLightColor;
   uniform vec3 uRimLightColor;
-  uniform vec3 uKeyLightDir;
   varying vec3 vNormal;
   varying vec3 vViewDir;
+  varying vec3 vKeyDirView;
+  varying vec3 vRimDirView;
   varying float vPosY;
 
   void main() {
@@ -156,65 +168,166 @@ const FRESNEL_FRAGMENT_SHADER = /* glsl */ `
     float ndotv = clamp(abs(dot(n, v)), 0.0, 1.0);
     float fresnel = 1.0 - ndotv;
 
-    // Razor-thin physical borosilicate silhouette edge only at extreme grazing angle
-    float outerContour = smoothstep(0.84, 0.98, fresnel) * 0.38;
+    // Razor-thin physical borosilicate outer silhouette edge at extreme grazing angle
+    float outerContour = smoothstep(0.84, 0.98, fresnel) * 0.40;
+    // Delicate secondary inner-wall contour suggesting real glass wall thickness
+    float innerWall = smoothstep(0.60, 0.70, fresnel) * (1.0 - smoothstep(0.75, 0.85, fresnel)) * 0.13;
 
-    // Crisp vertical specular catchlights aligned to the active theme's sun direction
-    vec3 keyDir = normalize(vec3(uKeyLightDir.x, max(0.18, uKeyLightDir.y * 0.45), max(0.45, uKeyLightDir.z)));
-    vec3 rimDir = normalize(vec3(-uKeyLightDir.x * 0.95, 0.25, -0.35));
-    float catchLight = pow(max(0.0, dot(n, keyDir)), 22.0) * 0.56;
-    float rimCatch = pow(max(0.0, dot(n, rimDir)), 20.0) * 0.36;
+    // View-space Blinn-Phong half-vector specular catchlights tracking perspective naturally
+    vec3 keyDir = normalize(vKeyDirView);
+    vec3 rimDir = normalize(vRimDirView);
+    vec3 hKey = normalize(keyDir + v);
+    vec3 hRim = normalize(rimDir + v);
+    float catchLight = pow(max(0.0, dot(n, hKey)), 56.0) * 0.70 + pow(max(0.0, dot(n, hKey)), 14.0) * 0.14;
+    float rimCatch = pow(max(0.0, dot(n, hRim)), 36.0) * 0.42;
 
-    // Delicate refractive glint along rounded lip & thick glass punt base
-    float lipGlint = smoothstep(3.52, 3.66, vPosY) * pow(max(0.0, fresnel), 1.4) * 0.32;
-    float baseBand = exp(-pow((vPosY - 0.10) / 0.06, 2.0)) * 0.26;
+    // Delicate refractive glint along rolled lip & thick glass punt base
+    float lipGlint = smoothstep(3.52, 3.66, vPosY) * pow(max(0.0, fresnel), 1.35) * 0.36;
+    float baseBand = exp(-pow((vPosY - 0.10) / 0.06, 2.0)) * 0.24;
     float edgeHighlight = catchLight + rimCatch + lipGlint + baseBand * smoothstep(0.45, 0.85, fresnel);
 
     vec3 darkGlass = vec3(0.04, 0.09, 0.14);
-    vec3 keyTint = mix(vec3(1.0), uKeyLightColor, 0.32);
+    vec3 keyTint = mix(vec3(1.0), uKeyLightColor, 0.30);
     vec3 rimTint = mix(vec3(0.95, 0.98, 1.0), uRimLightColor, 0.45);
     vec3 specColor = mix(keyTint, rimTint, clamp(rimCatch / max(0.001, catchLight + rimCatch + 0.01), 0.0, 1.0));
 
-    float totalAlpha = clamp(max(outerContour, edgeHighlight), 0.0, 0.62);
+    float darkAlpha = max(outerContour, innerWall);
+    float totalAlpha = clamp(max(darkAlpha, edgeHighlight), 0.0, 0.68);
     if (totalAlpha < 0.004) discard;
 
-    vec3 color = mix(specColor, darkGlass, outerContour / max(0.001, outerContour + edgeHighlight));
+    vec3 color = mix(specColor, darkGlass, darkAlpha / max(0.001, darkAlpha + edgeHighlight));
     gl_FragColor = vec4(color, totalAlpha);
   }
 `;
 
-const GROUND_HALO_VERTEX_SHADER = /* glsl */ `
-  varying vec2 vUv;
+const BASE_PUNT_VERTEX_SHADER = /* glsl */ `
+  varying vec3 vNormal;
+  varying vec3 vViewDir;
   void main() {
-    vUv = uv;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    vNormal = normalize(normalMatrix * normal);
+    vViewDir = normalize(-mvPos.xyz);
+    gl_Position = projectionMatrix * mvPos;
   }
 `;
 
-const GROUND_HALO_FRAGMENT_SHADER = /* glsl */ `
-  uniform vec3 uColor;
-  uniform float uOpacity;
-  varying vec2 vUv;
+const BASE_PUNT_FRAGMENT_SHADER = /* glsl */ `
+  varying vec3 vNormal;
+  varying vec3 vViewDir;
   void main() {
-    if (uOpacity <= 0.003) discard;
-    vec2 p = (vUv - 0.5) * 2.0;
-    float r = length(p);
-    // Crisp luminous optical projection ring + delicate inner/outer caustic bloom
-    float ring = exp(-pow((r - 0.78) / 0.065, 2.0));
-    float softBloom = exp(-pow((r - 0.78) / 0.19, 2.0)) * 0.38;
-    float innerWash = (1.0 - smoothstep(0.0, 0.78, r)) * 0.14;
-    float outerCut = 1.0 - smoothstep(0.92, 1.0, r);
-    float alpha = (ring + softBloom + innerWash) * outerCut * uOpacity;
-    vec3 col = mix(uColor, vec3(1.0), ring * 0.35);
+    vec3 n = normalize(vNormal);
+    vec3 v = normalize(vViewDir);
+    float ndotv = clamp(abs(dot(n, v)), 0.0, 1.0);
+    float fresnel = pow(1.0 - ndotv, 2.2);
+    // Subtle dark-tinted refractive edge + restrained internal borosilicate glint
+    vec3 col = mix(vec3(0.06, 0.14, 0.16), vec3(0.84, 0.94, 0.92), smoothstep(0.35, 0.92, fresnel));
+    float alpha = mix(0.14, 0.32, fresnel);
     gl_FragColor = vec4(col, alpha);
   }
 `;
 
+let GLASS_THICKNESS_TEX = null;
+let GLASS_MICRO_TEXTURES = null;
 let CORK_TEXTURES = null;
+
+function createGlassThicknessTexture() {
+  if (GLASS_THICKNESS_TEX) return GLASS_THICKNESS_TEX;
+  const width = 16;
+  const height = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+
+  // Canvas y=height maps to Lathe v=0 (base punt), y=0 maps to v=1 (lip & inner turn-down)
+  for (let y = 0; y < height; y++) {
+    const v = 1.0 - y / (height - 1);
+    let t = 0.36; // slender body wall
+    if (v < 0.16) {
+      // Heavy crystalline punt base smoothly tapering into body wall
+      const k = 1.0 - v / 0.16;
+      t = 0.36 + 0.64 * (k * k);
+    } else if (v > 0.84) {
+      // Thick rolled glass lip & inner rim
+      const k = Math.min(1.0, (v - 0.84) / 0.12);
+      t = 0.36 + 0.56 * k;
+    }
+    const val = Math.round(Math.max(0, Math.min(1, t)) * 255);
+    ctx.fillStyle = `rgb(${val},${val},${val})`;
+    ctx.fillRect(0, y, width, 1);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  GLASS_THICKNESS_TEX = tex;
+  return tex;
+}
+
+function createGlassMicroTextures() {
+  if (GLASS_MICRO_TEXTURES) return GLASS_MICRO_TEXTURES;
+  const size = 128;
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rCtx = roughCanvas.getContext('2d');
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bCtx = bumpCanvas.getContext('2d');
+
+  const rImg = rCtx.createImageData(size, size);
+  const bImg = bCtx.createImageData(size, size);
+  const tau = Math.PI * 2;
+
+  // Seamless periodic trigonometric waviness emulating subtle hand-blown glass variation
+  for (let y = 0; y < size; y++) {
+    const ny = (y / size) * tau;
+    for (let x = 0; x < size; x++) {
+      const nx = (x / size) * tau;
+      const w1 = Math.sin(nx * 2.0 + Math.cos(ny * 3.0) * 0.6);
+      const w2 = Math.cos(ny * 4.0 - Math.sin(nx * 2.0) * 0.5);
+      const w3 = Math.sin(nx * 5.0 + ny * 3.0) * 0.35;
+      const wave = (w1 * 0.45 + w2 * 0.35 + w3 * 0.2) * 0.5 + 0.5;
+      const rVal = Math.round(90 + wave * 165); // [90..255]/255 => smooth 0.015..0.042
+      const bVal = Math.round(112 + wave * 32);
+      const idx = (y * size + x) * 4;
+      rImg.data[idx] = rVal;
+      rImg.data[idx + 1] = rVal;
+      rImg.data[idx + 2] = rVal;
+      rImg.data[idx + 3] = 255;
+      bImg.data[idx] = bVal;
+      bImg.data[idx + 1] = bVal;
+      bImg.data[idx + 2] = bVal;
+      bImg.data[idx + 3] = 255;
+    }
+  }
+  rCtx.putImageData(rImg, 0, 0);
+  bCtx.putImageData(bImg, 0, 0);
+
+  const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.repeat.set(2, 2);
+  roughnessMap.needsUpdate = true;
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(2, 2);
+  bumpMap.needsUpdate = true;
+
+  GLASS_MICRO_TEXTURES = { roughnessMap, bumpMap };
+  return GLASS_MICRO_TEXTURES;
+}
 
 function createCorkTextures() {
   if (CORK_TEXTURES) return CORK_TEXTURES;
-  const size = 128;
+  const size = 256;
   const colorCanvas = document.createElement('canvas');
   colorCanvas.width = size;
   colorCanvas.height = size;
@@ -225,55 +338,63 @@ function createCorkTextures() {
   bumpCanvas.height = size;
   const bCtx = bumpCanvas.getContext('2d');
 
-  cCtx.fillStyle = '#b9834e';
+  cCtx.fillStyle = '#bd8852';
   cCtx.fillRect(0, 0, size, size);
   bCtx.fillStyle = 'rgb(142, 142, 142)';
   bCtx.fillRect(0, 0, size, size);
 
   // Subtle deterministic-ish cork grain cells & dark lenticel pores
-  for (let i = 0; i < 420; i++) {
+  for (let i = 0; i < 920; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
-    const rx = 1.5 + Math.random() * 4.5;
-    const ry = 1.0 + Math.random() * 2.5;
-    const isLight = Math.random() > 0.45;
-    cCtx.fillStyle = isLight ? 'rgba(222, 178, 126, 0.32)' : 'rgba(130, 82, 38, 0.28)';
+    const rx = 2.0 + Math.random() * 6.5;
+    const ry = 1.2 + Math.random() * 3.2;
+    const isLight = Math.random() > 0.46;
+    cCtx.fillStyle = isLight ? 'rgba(226, 184, 134, 0.30)' : 'rgba(128, 80, 36, 0.28)';
     cCtx.beginPath();
     cCtx.ellipse(x, y, rx, ry, Math.random() * Math.PI, 0, Math.PI * 2);
     cCtx.fill();
 
-    const bv = isLight ? 168 : 112;
+    const bv = isLight ? 170 : 110;
     bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
     bCtx.beginPath();
     bCtx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
     bCtx.fill();
   }
 
-  for (let i = 0; i < 110; i++) {
+  for (let i = 0; i < 240; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
-    const rx = 1.2 + Math.random() * 3.8;
-    const ry = 0.8 + Math.random() * 1.4;
-    cCtx.fillStyle = 'rgba(58, 34, 16, 0.52)';
+    const rx = 1.4 + Math.random() * 5.2;
+    const ry = 0.9 + Math.random() * 2.1;
+    cCtx.fillStyle = 'rgba(54, 30, 14, 0.54)';
     cCtx.beginPath();
     cCtx.ellipse(x, y, rx, ry, (Math.random() - 0.5) * 0.4, 0, Math.PI * 2);
     cCtx.fill();
 
-    bCtx.fillStyle = 'rgb(52, 52, 52)';
+    bCtx.fillStyle = 'rgb(48, 48, 48)';
     bCtx.beginPath();
     bCtx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
     bCtx.fill();
   }
 
+  // Subtle damp/shadowed lower-cork vertical gradient where cork enters the glass neck
+  const dampGrad = cCtx.createLinearGradient(0, 0, 0, size);
+  dampGrad.addColorStop(0.0, 'rgba(255, 232, 198, 0.08)');
+  dampGrad.addColorStop(0.45, 'rgba(0, 0, 0, 0.0)');
+  dampGrad.addColorStop(1.0, 'rgba(42, 22, 10, 0.36)');
+  cCtx.fillStyle = dampGrad;
+  cCtx.fillRect(0, 0, size, size);
+
   const map = new THREE.CanvasTexture(colorCanvas);
   map.colorSpace = THREE.SRGBColorSpace;
   map.wrapS = THREE.RepeatWrapping;
-  map.wrapT = THREE.RepeatWrapping;
+  map.wrapT = THREE.ClampToEdgeWrapping;
   map.needsUpdate = true;
 
   const bumpMap = new THREE.CanvasTexture(bumpCanvas);
   bumpMap.wrapS = THREE.RepeatWrapping;
-  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.ClampToEdgeWrapping;
   bumpMap.needsUpdate = true;
 
   CORK_TEXTURES = { map, bumpMap };
@@ -283,6 +404,7 @@ function createCorkTextures() {
 // Shared geometry & material caches keyed by `${skin}_${capacity}`
 const BOTTLE_GEO_CACHE = new Map();
 let BOTTLE_SHARED_MATS = null;
+let CURRENT_IS_MOBILE = false;
 
 function markShared(resource) {
   if (resource) {
@@ -296,6 +418,8 @@ function getSharedBottleMaterials() {
   if (BOTTLE_SHARED_MATS) return BOTTLE_SHARED_MATS;
 
   const corkTex = createCorkTextures();
+  const thicknessMap = createGlassThicknessTexture();
+  const glassMicro = createGlassMicroTextures();
 
   // Crystal-clear borosilicate glass; depthWrite MUST stay false so transparent
   // pour streams, ripples, and droplets inside the neck remain visible.
@@ -304,15 +428,20 @@ function getSharedBottleMaterials() {
     transmission: 1.0,
     opacity: 1.0,
     transparent: false,
-    roughness: 0.018,
+    roughness: 0.042,
+    roughnessMap: glassMicro.roughnessMap,
+    bumpMap: glassMicro.bumpMap,
+    bumpScale: 0.0018,
     metalness: 0.0,
     ior: 1.52,
-    thickness: 0.38,
+    thickness: 0.72,
+    thicknessMap,
+    dispersion: CURRENT_IS_MOBILE ? 0.0 : 0.35,
     envMapIntensity: 1.65,
     specularIntensity: 1.0,
     specularColor: new THREE.Color(0xffffff),
     clearcoat: 1.0,
-    clearcoatRoughness: 0.015,
+    clearcoatRoughness: 0.014,
     attenuationDistance: 4.0,
     attenuationColor: new THREE.Color(0xe6f6f3),
     side: THREE.FrontSide,
@@ -323,7 +452,8 @@ function getSharedBottleMaterials() {
     uniforms: {
       uKeyLightColor: { value: new THREE.Color(0xfff5e4) },
       uRimLightColor: { value: new THREE.Color(0xffdfba) },
-      uKeyLightDir: { value: new THREE.Vector3(-10, 14, 9).normalize() }
+      uKeyLightDir: { value: new THREE.Vector3(-12, 13, 3.5).normalize() },
+      uRimLightDir: { value: new THREE.Vector3(9, 8, -5).normalize() }
     },
     vertexShader: FRESNEL_VERTEX_SHADER,
     fragmentShader: FRESNEL_FRAGMENT_SHADER,
@@ -332,11 +462,10 @@ function getSharedBottleMaterials() {
     side: THREE.FrontSide
   }));
 
-  const basePuntMat = markShared(new THREE.MeshBasicMaterial({
-    color: 0xe6f6f3,
+  const basePuntMat = markShared(new THREE.ShaderMaterial({
+    vertexShader: BASE_PUNT_VERTEX_SHADER,
+    fragmentShader: BASE_PUNT_FRAGMENT_SHADER,
     transparent: true,
-    opacity: 0.24,
-    blending: THREE.AdditiveBlending,
     depthWrite: false
   }));
 
@@ -418,6 +547,43 @@ function getSharedBottleMaterials() {
   return BOTTLE_SHARED_MATS;
 }
 
+function createRoundedLockBodyGeo() {
+  const w = 0.24;
+  const h = 0.22;
+  const r = 0.036;
+  const hw = w * 0.5;
+  const hh = h * 0.5;
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw + r, -hh);
+  shape.lineTo(hw - r, -hh);
+  shape.quadraticCurveTo(hw, -hh, hw, -hh + r);
+  shape.lineTo(hw, hh - r);
+  shape.quadraticCurveTo(hw, hh, hw - r, hh);
+  shape.lineTo(-hw + r, hh);
+  shape.quadraticCurveTo(-hw, hh, -hw, hh - r);
+  shape.lineTo(-hw, -hh + r);
+  shape.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.072,
+    bevelEnabled: true,
+    bevelThickness: 0.012,
+    bevelSize: 0.010,
+    bevelSegments: 2,
+    curveSegments: 6
+  });
+  geo.center();
+  return geo;
+}
+
+function createKeyholeGeo() {
+  const shape = new THREE.Shape();
+  shape.absarc(0, 0.022, 0.024, Math.PI * 1.18, Math.PI * 2.82, false);
+  shape.lineTo(0.018, -0.042);
+  shape.lineTo(-0.018, -0.042);
+  shape.closePath();
+  return new THREE.ShapeGeometry(shape, 10);
+}
+
 function getSharedBottleGeometries(skin, capacity, points, radialSegments, spec) {
   const key = `${skin}_${capacity}`;
   if (BOTTLE_GEO_CACHE.has(key)) return BOTTLE_GEO_CACHE.get(key);
@@ -425,22 +591,49 @@ function getSharedBottleGeometries(skin, capacity, points, radialSegments, spec)
   const segs = radialSegments === 8 ? 8 : 36;
   const neckR = spec.neckRadius || spec.lipRadius;
   const sr = spec.stopperRadius;
-  const haloSize = Math.max(1.56, (spec.baseRadius || 0.45) * 3.45);
+
+  // Razor-flat cut-crystal facets for octagonal decanter
+  let latheGeo = new THREE.LatheGeometry(points, radialSegments);
+  if (skin === 'decanter') {
+    const faceted = latheGeo.toNonIndexed();
+    latheGeo.dispose();
+    faceted.computeVertexNormals();
+    latheGeo = faceted;
+  }
+  markShared(latheGeo);
+
+  // Beveled cork & chamfered brass cap lathe profiles
+  const corkPoints = [
+    new THREE.Vector2(0.0, -0.17),
+    new THREE.Vector2(sr * 0.72, -0.17),
+    new THREE.Vector2(sr * 0.82, -0.13),
+    new THREE.Vector2(sr * 1.04, 0.14),
+    new THREE.Vector2(sr * 0.99, 0.17),
+    new THREE.Vector2(0.0, 0.17)
+  ];
+  const capPoints = [
+    new THREE.Vector2(0.0, -0.07),
+    new THREE.Vector2(sr * 1.06, -0.07),
+    new THREE.Vector2(sr * 1.13, -0.05),
+    new THREE.Vector2(sr * 1.18, 0.03),
+    new THREE.Vector2(sr * 1.14, 0.065),
+    new THREE.Vector2(sr * 1.06, 0.07),
+    new THREE.Vector2(0.0, 0.07)
+  ];
 
   const geos = {
-    latheGeo: markShared(new THREE.LatheGeometry(points, radialSegments)),
+    latheGeo,
     basePuntGeo: markShared(new THREE.TorusGeometry(spec.baseRadius * 0.88, 0.026, 10, radialSegments === 8 ? 8 : 36)),
     bandGeo: capacity >= 5 ? markShared(new THREE.TorusGeometry(neckR * 1.08, 0.022, 10, segs)) : null,
     targetRingGeo: markShared(new THREE.TorusGeometry(neckR * 1.12, 0.056, 12, radialSegments === 8 ? 8 : 40)),
     collarGeo: markShared(new THREE.TorusGeometry(neckR * 1.07, 0.048, 12, segs)),
     lidGeo: markShared(new THREE.CylinderGeometry(spec.lipRadius * 0.94, spec.lipRadius * 0.90, 0.14, 24)),
-    lockBodyGeo: markShared(new THREE.BoxGeometry(0.24, 0.22, 0.09)),
+    lockBodyGeo: markShared(createRoundedLockBodyGeo()),
     lockShackleGeo: markShared(new THREE.TorusGeometry(0.085, 0.022, 8, 16, Math.PI)),
-    lockKeyholeGeo: markShared(new THREE.CircleGeometry(0.03, 10)),
-    haloGeo: markShared(new THREE.PlaneGeometry(haloSize, haloSize * 0.92)),
+    lockKeyholeGeo: markShared(createKeyholeGeo()),
     hitGeo: markShared(new THREE.CylinderGeometry(spec.haloRadius * 0.94, spec.haloRadius * 0.94, 4.05, 16)),
-    corkGeo: markShared(new THREE.CylinderGeometry(sr * 1.05, sr * 0.82, 0.34, 24)),
-    capGeo: markShared(new THREE.CylinderGeometry(sr * 1.18, sr * 1.12, 0.14, 24)),
+    corkGeo: markShared(new THREE.LatheGeometry(corkPoints, 28)),
+    capGeo: markShared(new THREE.LatheGeometry(capPoints, 28)),
     knobGeo: markShared(new THREE.SphereGeometry(sr * 0.36, 20, 14))
   };
 
@@ -449,13 +642,26 @@ function getSharedBottleGeometries(skin, capacity, points, radialSegments, spec)
 }
 
 export class BottleMesh {
-  static setThemeColors(sunHex, rimHex, sunPos) {
+  static setQualityTier(isMobile) {
+    CURRENT_IS_MOBILE = Boolean(isMobile);
+    if (!BOTTLE_SHARED_MATS?.glassMaterial) return;
+    const targetDisp = CURRENT_IS_MOBILE ? 0.0 : 0.35;
+    if (BOTTLE_SHARED_MATS.glassMaterial.dispersion !== targetDisp) {
+      BOTTLE_SHARED_MATS.glassMaterial.dispersion = targetDisp;
+      BOTTLE_SHARED_MATS.glassMaterial.needsUpdate = true;
+    }
+  }
+
+  static setThemeColors(sunHex, rimHex, sunPos, rimPos) {
     const mats = getSharedBottleMaterials();
     if (mats?.rimMaterial?.uniforms) {
       if (sunHex !== undefined) mats.rimMaterial.uniforms.uKeyLightColor.value.setHex(sunHex);
       if (rimHex !== undefined) mats.rimMaterial.uniforms.uRimLightColor.value.setHex(rimHex);
       if (Array.isArray(sunPos) && sunPos.length === 3) {
         mats.rimMaterial.uniforms.uKeyLightDir.value.set(sunPos[0], sunPos[1], sunPos[2]).normalize();
+      }
+      if (Array.isArray(rimPos) && rimPos.length === 3) {
+        mats.rimMaterial.uniforms.uRimLightDir.value.set(rimPos[0], rimPos[1], rimPos[2]).normalize();
       }
     }
   }
@@ -565,35 +771,12 @@ export class BottleMesh {
     padlockGroup.add(lockShackle);
 
     const lockKeyhole = new THREE.Mesh(geos.lockKeyholeGeo, mats.lockKeyholeMat);
-    lockKeyhole.position.set(0, -0.015, 0.047);
+    lockKeyhole.position.set(0, 0.0, 0.049);
     lockKeyhole.renderOrder = 6;
     padlockGroup.add(lockKeyhole);
 
     lockOverlay.add(padlockGroup);
     group.add(lockOverlay);
-
-    // Grounded optical projection ring (mounted on table/shelf by SceneManager, not inside group)
-    const haloMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uColor: { value: new THREE.Color(0x38bdf8) },
-        uOpacity: { value: 0.0 }
-      },
-      vertexShader: GROUND_HALO_VERTEX_SHADER,
-      fragmentShader: GROUND_HALO_FRAGMENT_SHADER,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false
-    });
-    const halo = new THREE.Mesh(geos.haloGeo, haloMat);
-    halo.rotation.x = -Math.PI / 2;
-    halo.renderOrder = 2;
-    // Provide compatible .material.color / .material.opacity accessors
-    halo.material.color = haloMat.uniforms.uColor.value;
-    Object.defineProperty(halo.material, 'opacity', {
-      get: () => haloMat.uniforms.uOpacity.value,
-      set: (v) => { haloMat.uniforms.uOpacity.value = v; }
-    });
-    halo.name = 'selectionHalo';
 
     // Hidden bounding cylinder for accurate raycasting touch clicks
     const hitMesh = new THREE.Mesh(geos.hitGeo, mats.hitMat);
@@ -608,7 +791,7 @@ export class BottleMesh {
       stopper,
       lockOverlay,
       colorTargetRing,
-      halo,
+      halo: null,
       hitMesh,
       skin: resolvedSkin,
       capacity,
