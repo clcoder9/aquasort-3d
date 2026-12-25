@@ -28,6 +28,37 @@ const _tmpRotatedLip = new THREE.Vector3();
 const _dropDummy = new THREE.Object3D();
 const DROPLET_COUNT = 10;
 
+let SPLASH_RIPPLE_TEXTURE = null;
+
+function createSplashRippleTexture() {
+  if (SPLASH_RIPPLE_TEXTURE) return SPLASH_RIPPLE_TEXTURE;
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+
+  // Soft concentric water-ripple rings
+  const grad = ctx.createRadialGradient(cx, cy, size * 0.04, cx, cy, size * 0.5);
+  grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.45)');
+  grad.addColorStop(0.18, 'rgba(255, 255, 255, 0.06)');
+  grad.addColorStop(0.32, 'rgba(255, 255, 255, 0.85)');
+  grad.addColorStop(0.42, 'rgba(255, 255, 255, 0.08)');
+  grad.addColorStop(0.58, 'rgba(255, 255, 255, 0.52)');
+  grad.addColorStop(0.70, 'rgba(255, 255, 255, 0.05)');
+  grad.addColorStop(0.84, 'rgba(255, 255, 255, 0.24)');
+  grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  SPLASH_RIPPLE_TEXTURE = tex;
+  return tex;
+}
+
 function smoothstep(t) {
   return t * t * (3 - 2 * t);
 }
@@ -129,16 +160,17 @@ export class PourAnimator {
     const mat = new THREE.MeshPhysicalMaterial({
       color: 0x3b82f6,
       emissive: 0x1d4ed8,
-      emissiveIntensity: 0.22,
-      roughness: 0.10,
-      metalness: 0.04,
+      emissiveIntensity: 0.10,
+      roughness: 0.02,
+      metalness: 0.02,
+      envMapIntensity: 1.8,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
+      clearcoatRoughness: 0.02,
       transparent: true,
       opacity: 0.96
     });
     const streamUniforms = this.streamUniforms;
-    mat.customProgramCacheKey = () => 'aquasort-stream-v1';
+    mat.customProgramCacheKey = () => 'aquasort-stream-v2';
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uFlowTime = streamUniforms.uFlowTime;
       shader.vertexShader = shader.vertexShader
@@ -159,14 +191,18 @@ export class PourAnimator {
           '#include <opaque_fragment>',
           /* glsl */ `
           {
+            vec3 sViewDir = normalize(vViewPosition);
+            float sNdotV = clamp(abs(dot(normalize(normal), sViewDir)), 0.0, 1.0);
+            // Beer-Lambert edge depth for a glossy rounded liquid ribbon
+            float sEdgeDepth = smoothstep(0.08, 0.52, sNdotV);
+            outgoingLight *= mix(0.56, 1.08, sEdgeDepth);
             // Scrolling glossy flow streaks & micro-foam highlights along the stream
             float streak1 = sin(vStreamUv.x * 22.0 - uFlowTime * 14.0 + vStreamUv.y * 6.28318);
             float streak2 = sin(vStreamUv.x * 38.0 - uFlowTime * 21.0 - vStreamUv.y * 12.56636);
-            float highlight = smoothstep(0.55, 0.98, streak1) * 0.26 + smoothstep(0.68, 0.99, streak2) * 0.18;
-            float tipFoam = smoothstep(0.76, 1.0, vStreamUv.x) * 0.28;
-            vec3 sViewDir = normalize(vViewPosition);
-            float sFresnel = pow(1.0 - clamp(abs(dot(normalize(normal), sViewDir)), 0.0, 1.0), 2.0);
-            outgoingLight += mix(diffuseColor.rgb, vec3(1.0), 0.72) * (highlight + tipFoam + sFresnel * 0.20);
+            float highlight = smoothstep(0.58, 0.98, streak1) * 0.28 + smoothstep(0.70, 0.99, streak2) * 0.18;
+            float tipFoam = smoothstep(0.78, 1.0, vStreamUv.x) * 0.24;
+            float sFresnel = pow(1.0 - sNdotV, 3.2) * 0.30;
+            outgoingLight += mix(diffuseColor.rgb, vec3(1.0), 0.78) * (highlight + tipFoam + sFresnel);
           }
           #include <opaque_fragment>`
         );
@@ -177,11 +213,13 @@ export class PourAnimator {
     this.streamMesh.renderOrder = 5;
     this.scene.add(this.streamMesh);
 
-    const ringGeo = new THREE.RingGeometry(0.06, 0.20, 28);
+    const ringGeo = new THREE.PlaneGeometry(0.56, 0.56);
     const ringMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
+      map: createSplashRippleTexture(),
       transparent: true,
       opacity: 0.0,
+      blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
       depthWrite: false
     });
@@ -410,6 +448,10 @@ export class PourAnimator {
         this.activeDonor.causticGlow.scale.set(1, 1, 1);
         this.activeDonor.causticGlow.material.opacity = this.activeDonor.causticBaseOpacity || 0;
       }
+      if (this.activeDonor.tableReflection) {
+        this.activeDonor.tableReflection.scale.set(1, 1, 1);
+        this.activeDonor.tableReflection.material.opacity = this.activeDonor.tableReflectionBaseOpacity || 0;
+      }
     }
     if (this.activeReceiver) {
       this.activeReceiver.isReceivingPour = false;
@@ -431,6 +473,12 @@ export class PourAnimator {
       caustic.material.opacity = (donorBottle.causticBaseOpacity || 0) * THREE.MathUtils.lerp(1.0, 0.1, clamped);
       const cs = THREE.MathUtils.lerp(1.0, 0.78, clamped);
       caustic.scale.set(cs, cs, 1);
+    }
+    const reflection = donorBottle.tableReflection;
+    if (reflection) {
+      reflection.material.opacity = (donorBottle.tableReflectionBaseOpacity || 0) * THREE.MathUtils.lerp(1.0, 0.05, clamped);
+      const rs = THREE.MathUtils.lerp(1.0, 0.75, clamped);
+      reflection.scale.set(rs, rs, 1);
     }
   }
 

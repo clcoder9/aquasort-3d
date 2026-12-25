@@ -195,11 +195,7 @@ class AquaSortGame {
   }
 
   applyRandomBackground() {
-    const theme = this.sceneManager.backgroundManager.randomize(
-      this.sceneManager.scene,
-      this.sceneManager.lights
-    );
-    this.sceneManager.applyStudioEnvironment(theme);
+    this.sceneManager.setRandomBackground();
   }
 
   loadLevel(levelNum) {
@@ -301,11 +297,7 @@ class AquaSortGame {
   }
 
   cycleBackground() {
-    const theme = this.sceneManager.backgroundManager.nextTheme(
-      this.sceneManager.scene,
-      this.sceneManager.lights
-    );
-    this.sceneManager.applyStudioEnvironment(theme);
+    this.sceneManager.cycleBackground();
   }
 
   handleSkinChange(skin) {

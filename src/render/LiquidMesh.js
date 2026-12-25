@@ -43,34 +43,48 @@ function sampleProfileRadius(profileRadii, normT) {
   return THREE.MathUtils.lerp(profileRadii[idx], profileRadii[idx + 1], frac);
 }
 
-// Create a glowing canvas texture for the '?' mystery layer badge
+const LIQUID_SHARED_UNIFORMS = {
+  uSunDir: { value: new THREE.Vector3(-10, 14, 9).normalize() }
+};
+
+// Create a refined frosted-glass & champagne-gold etched '?' medallion for mystery layers
 function createMysteryBadgeTexture() {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 256;
   const ctx = canvas.getContext('2d');
 
-  const grad = ctx.createRadialGradient(128, 128, 12, 128, 128, 112);
-  grad.addColorStop(0, 'rgba(254, 240, 138, 0.96)');
-  grad.addColorStop(0.50, 'rgba(245, 158, 11, 0.92)');
-  grad.addColorStop(0.78, 'rgba(180, 83, 9, 0.35)');
+  // Delicate translucent frosted glass disc
+  const grad = ctx.createRadialGradient(128, 128, 8, 128, 128, 102);
+  grad.addColorStop(0, 'rgba(226, 232, 240, 0.28)');
+  grad.addColorStop(0.62, 'rgba(203, 213, 225, 0.16)');
+  grad.addColorStop(0.82, 'rgba(226, 199, 146, 0.08)');
   grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 256, 256);
 
+  // Crisp thin champagne-gold etched outer ring
   ctx.beginPath();
   ctx.arc(128, 128, 72, 0, Math.PI * 2);
-  ctx.lineWidth = 8;
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = 'rgba(226, 199, 146, 0.78)';
   ctx.stroke();
 
-  ctx.font = '900 118px "Segoe UI", system-ui, sans-serif';
+  // Inner hairline ring
+  ctx.beginPath();
+  ctx.arc(128, 128, 62, 0, Math.PI * 2);
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = 'rgba(248, 250, 252, 0.34)';
+  ctx.stroke();
+
+  // Etched frosted '?' glyph
+  ctx.font = '700 108px "Segoe UI", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#0f172a';
-  ctx.shadowColor = 'rgba(255, 255, 255, 0.5)';
-  ctx.shadowBlur = 4;
-  ctx.fillText('?', 128, 133);
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
+  ctx.shadowColor = 'rgba(15, 23, 42, 0.55)';
+  ctx.shadowBlur = 8;
+  ctx.fillText('?', 128, 134);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.needsUpdate = true;
@@ -94,7 +108,16 @@ function getSharedLiquidGeometries(skin, capacity, radialSegments, radii, layerH
   const key = `${skin}_${capacity}`;
   if (LIQUID_GEO_CACHE.has(key)) return LIQUID_GEO_CACHE.get(key);
 
-  const capGeo = markShared(new THREE.CylinderGeometry(1, 1, 0.04, radialSegments));
+  // Concave capillary meniscus cup normalized to radius 1.0
+  const capPoints = [
+    new THREE.Vector2(0.0, -0.014),
+    new THREE.Vector2(0.55, -0.012),
+    new THREE.Vector2(0.86, 0.002),
+    new THREE.Vector2(1.0, 0.032),
+    new THREE.Vector2(0.99, -0.024),
+    new THREE.Vector2(0.0, -0.024)
+  ];
+  const capGeo = markShared(new THREE.LatheGeometry(capPoints, radialSegments));
   const layerGeos = [];
   for (let i = 0; i < capacity; i++) {
     layerGeos.push(markShared(new THREE.CylinderGeometry(radii[i + 1], radii[i], layerHeight * 1.003, radialSegments)));
@@ -102,7 +125,7 @@ function getSharedLiquidGeometries(skin, capacity, radialSegments, radii, layerH
   const seamGeos = [];
   const seamSegs = radialSegments === 8 ? 8 : 32;
   for (let i = 0; i < capacity - 1; i++) {
-    seamGeos.push(markShared(new THREE.TorusGeometry(radii[i + 1] * 0.995, 0.011, 8, seamSegs)));
+    seamGeos.push(markShared(new THREE.TorusGeometry(radii[i + 1] * 0.996, 0.0045, 6, seamSegs)));
   }
 
   const geos = { capGeo, layerGeos, seamGeos };
@@ -115,9 +138,9 @@ function getSegmentVisual(seg) {
     return {
       key: '__mystery__',
       colorId: -1,
-      hex: '#334155',
-      emissive: '#312e81',
-      emissiveIntensity: 0.26,
+      hex: '#1c2432',
+      emissive: '#1e1b4b',
+      emissiveIntensity: 0.14,
       isMystery: true
     };
   }
@@ -126,7 +149,7 @@ function getSegmentVisual(seg) {
     colorId: seg.colorId ?? 0,
     hex: seg.hex,
     emissive: seg.emissive || seg.hex,
-    emissiveIntensity: 0.08,
+    emissiveIntensity: 0.04,
     isMystery: false
   };
 }
@@ -137,6 +160,14 @@ const _tmpCapColor = new THREE.Color();
 const _whiteColor = new THREE.Color(0xffffff);
 
 export class LiquidMesh {
+  static setSunDirection(pos) {
+    if (Array.isArray(pos) && pos.length === 3) {
+      LIQUID_SHARED_UNIFORMS.uSunDir.value.set(pos[0], pos[1], pos[2]).normalize();
+    } else if (pos && pos.isVector3) {
+      LIQUID_SHARED_UNIFORMS.uSunDir.value.copy(pos).normalize();
+    }
+  }
+
   constructor(skin = 'classic', capacity = 4) {
     this.skin = LIQUID_PROFILES[skin] ? skin : 'classic';
     const profile = LIQUID_PROFILES[this.skin];
@@ -166,6 +197,10 @@ export class LiquidMesh {
     this.bubbleParticles = [];
     this.revealAnims = [];
     this.meniscusMesh = null;
+    this.meniscusUniforms = {
+      uRippleTime: { value: 0 },
+      uRippleStrength: { value: 0 }
+    };
 
     this.initMeshes();
     this.initBubbles();
@@ -193,7 +228,7 @@ export class LiquidMesh {
     if (reducedMotion) {
       mesh.material.color.set(colorHex);
       mesh.material.emissive.set(emissiveHex || colorHex);
-      mesh.material.emissiveIntensity = 0.08;
+      mesh.material.emissiveIntensity = 0.04;
       return;
     }
     mesh.material.color.set('#475569');
@@ -223,11 +258,11 @@ export class LiquidMesh {
       const ease = 1 - Math.pow(1 - t, 3);
       mesh.material.color.lerpColors(anim.fromColor, anim.toColor, ease);
       mesh.material.emissive.lerpColors(anim.toColor, anim.toEmissive, ease);
-      mesh.material.emissiveIntensity = THREE.MathUtils.lerp(0.72, 0.08, ease);
+      mesh.material.emissiveIntensity = THREE.MathUtils.lerp(0.72, 0.04, ease);
       if (t >= 1) {
         mesh.material.color.copy(anim.toColor);
         mesh.material.emissive.copy(anim.toEmissive);
-        mesh.material.emissiveIntensity = 0.08;
+        mesh.material.emissiveIntensity = 0.04;
         this.revealAnims.splice(i, 1);
       }
     }
@@ -242,50 +277,110 @@ export class LiquidMesh {
       this.layerHeight
     );
 
+    // Opaque concave capillary meniscus so it renders INSIDE the glass transmission buffer
     const capMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.06,
-      metalness: 0.14,
+      roughness: 0.03,
+      metalness: 0.08,
+      envMapIntensity: 2.0,
       emissive: 0xffffff,
-      emissiveIntensity: 0.26,
-      transparent: true,
-      opacity: 0.94,
+      emissiveIntensity: 0.06,
+      transparent: false,
       side: THREE.DoubleSide
     });
+    const mUniforms = this.meniscusUniforms;
+    capMat.customProgramCacheKey = () => 'aquasort-meniscus-v1';
+    capMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uRippleTime = mUniforms.uRippleTime;
+      shader.uniforms.uRippleStrength = mUniforms.uRippleStrength;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>\nvarying vec2 vMeniscusXZ;`
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>\nvMeniscusXZ = position.xz;`
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>\nuniform float uRippleTime;\nuniform float uRippleStrength;\nvarying vec2 vMeniscusXZ;`
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          /* glsl */ `
+          {
+            float mR = length(vMeniscusXZ);
+            // Capillary edge specular ring where liquid curves upward against glass
+            float capEdge = smoothstep(0.78, 0.99, mR) * 0.36;
+            // Gentle concentric ripples during active pours
+            float ripple = sin(mR * 26.0 - uRippleTime * 14.0) * (1.0 - smoothstep(0.0, 0.95, mR));
+            float rippleHighlight = max(0.0, ripple) * uRippleStrength * 0.28;
+            outgoingLight += mix(diffuseColor.rgb, vec3(1.0), 0.72) * (capEdge + rippleHighlight);
+          }
+          #include <opaque_fragment>`
+        );
+    };
     this.meniscusMesh = new THREE.Mesh(geos.capGeo, capMat);
     this.meniscusMesh.visible = false;
     this.meniscusMesh.renderOrder = 2;
     this.group.add(this.meniscusMesh);
 
     const applyLiquidShader = (material) => {
-      material.customProgramCacheKey = () => 'aquasort-liquid-v1';
+      material.customProgramCacheKey = () => 'aquasort-liquid-v2';
       material.onBeforeCompile = (shader) => {
-        shader.fragmentShader = shader.fragmentShader.replace(
-          '#include <opaque_fragment>',
-          /* glsl */ `
-          {
-            vec3 aqViewDir = normalize(vViewPosition);
-            float aqNdotV = clamp(abs(dot(normalize(normal), aqViewDir)), 0.0, 1.0);
-            float aqFresnel = pow(1.0 - aqNdotV, 2.2);
-            // Deeper richer core, bright translucent glass-edge glow
-            outgoingLight *= mix(0.92, 1.24, aqFresnel);
-            outgoingLight += diffuseColor.rgb * aqFresnel * 0.26;
-            // Subtle backlit sun-aligned subsurface warmth
-            float aqBacklit = pow(max(0.0, dot(aqViewDir, normalize(vec3(-0.35, -0.45, 0.82)))), 3.0);
-            outgoingLight += diffuseColor.rgb * aqBacklit * 0.16;
-          }
-          #include <opaque_fragment>`
-        );
+        shader.uniforms.uSunDir = LIQUID_SHARED_UNIFORMS.uSunDir;
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            `#include <common>\nvarying vec2 vLiquidUv;`
+          )
+          .replace(
+            '#include <begin_vertex>',
+            `#include <begin_vertex>\nvLiquidUv = uv;`
+          );
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <common>',
+            `#include <common>\nuniform vec3 uSunDir;\nvarying vec2 vLiquidUv;`
+          )
+          .replace(
+            '#include <opaque_fragment>',
+            /* glsl */ `
+            {
+              vec3 aqViewDir = normalize(vViewPosition);
+              vec3 aqN = normalize(normal);
+              float aqNdotV = clamp(abs(dot(aqN, aqViewDir)), 0.0, 1.0);
+              // TIR cylindrical volume: rich darkened refractive edge right inside the glass wall
+              float tirEdge = smoothstep(0.06, 0.44, aqNdotV);
+              outgoingLight *= mix(0.46, 1.06, tirEdge);
+              // Beer-Lambert saturated internal transmission glow in the thicker core
+              float coreGlow = pow(aqNdotV, 1.65) * 0.24;
+              outgoingLight += (diffuseColor.rgb * diffuseColor.rgb) * coreGlow;
+              // Thin refractive wall catchlight at extreme grazing angle
+              float wallRim = pow(1.0 - aqNdotV, 4.5) * 0.24;
+              outgoingLight += mix(diffuseColor.rgb, vec3(1.0), 0.35) * wallRim;
+              // Subtle sun-aligned backlit subsurface warmth
+              float aqBacklit = pow(max(0.0, dot(aqViewDir, normalize(vec3(-uSunDir.x * 0.5, -0.35, 0.85)))), 3.0);
+              outgoingLight += (diffuseColor.rgb * diffuseColor.rgb) * aqBacklit * 0.14;
+              // Subtle optical boundary shading between stacked liquid layers
+              float seamShade = smoothstep(0.0, 0.08, vLiquidUv.y) * smoothstep(1.0, 0.92, vLiquidUv.y);
+              outgoingLight *= mix(0.86, 1.0, seamShade);
+            }
+            #include <opaque_fragment>`
+          );
       };
     };
 
     for (let i = 0; i < this.maxCapacity; i++) {
       const mat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        roughness: 0.16,
-        metalness: 0.05,
+        roughness: 0.05,
+        metalness: 0.02,
+        envMapIntensity: 1.35,
         emissive: 0x000000,
-        emissiveIntensity: 0.10,
+        emissiveIntensity: 0.04,
         clippingPlanes: [this.clipPlane],
         side: THREE.DoubleSide
       });
@@ -318,11 +413,10 @@ export class LiquidMesh {
       this.mysteryBadges.push(badge);
     }
 
+    // Opaque razor-thin dark refractive interface hairline so it sits inside glass transmission
     const seamMat = new THREE.MeshBasicMaterial({
-      color: 0xdbeafe,
-      transparent: true,
-      opacity: 0.22,
-      depthWrite: false,
+      color: 0x0a0f1a,
+      transparent: false,
       clippingPlanes: [this.clipPlane]
     });
     for (let i = 0; i < this.maxCapacity - 1; i++) {
@@ -341,10 +435,10 @@ export class LiquidMesh {
     for (let i = 0; i < 6; i++) {
       this.bubbleParticles.push({
         angle: (i / 6) * Math.PI * 2 + Math.random() * 0.6,
-        distFrac: 0.25 + Math.random() * 0.45,
-        speed: 0.22 + Math.random() * 0.28,
+        distFrac: 1.004 + Math.random() * 0.008,
+        speed: 0.18 + Math.random() * 0.24,
         phase: Math.random(),
-        scale: 0.55 + Math.random() * 0.8
+        scale: 0.42 + Math.random() * 0.36
       });
     }
   }
@@ -374,7 +468,7 @@ export class LiquidMesh {
           colorId: incomingColor.colorId ?? 0,
           hex: incomingColor.hex,
           emissive: incomingColor.emissive || incomingColor.hex,
-          emissiveIntensity: 0.08,
+          emissiveIntensity: 0.04,
           isMystery: false
         };
       }
@@ -424,10 +518,10 @@ export class LiquidMesh {
       this.meniscusMesh.position.y = this.getSurfaceY(level);
       this.meniscusMesh.scale.set(radius, 1, radius);
       if (topVisual) {
-        _tmpCapColor.set(topVisual.hex).lerp(_whiteColor, 0.28);
+        _tmpCapColor.set(topVisual.hex).lerp(_whiteColor, 0.14);
         this.meniscusMesh.material.color.copy(_tmpCapColor);
         this.meniscusMesh.material.emissive.set(topVisual.emissive);
-        this.meniscusMesh.material.emissiveIntensity = 0.22;
+        this.meniscusMesh.material.emissiveIntensity = 0.06;
       }
     } else {
       this.meniscusMesh.visible = false;
@@ -438,6 +532,15 @@ export class LiquidMesh {
    * Keeps the liquid surface horizontal with gravity and animates damped slosh spring
    */
   updateSloshAndTilt(dt, bottleGroup, isReceiving = false) {
+    // Advance meniscus ripple shader uniforms smoothly
+    this.meniscusUniforms.uRippleTime.value += dt;
+    const rippleTarget = isReceiving ? 1.0 : 0.0;
+    this.meniscusUniforms.uRippleStrength.value = THREE.MathUtils.lerp(
+      this.meniscusUniforms.uRippleStrength.value,
+      rippleTarget,
+      Math.min(1, dt * (isReceiving ? 8.0 : 3.5))
+    );
+
     // Receiving stream keeps subtle lively turbulence
     if (isReceiving) {
       this.sloshVelocity += Math.sin(performance.now() * 0.018) * 1.4 * dt;
@@ -550,7 +653,7 @@ export class LiquidMesh {
       badge.material.opacity = 0.88 + wave * 0.10;
       const mesh = this.layerMeshes[i];
       if (mesh && mesh.visible) {
-        mesh.material.emissiveIntensity = 0.24 + (wave * 0.5 + 0.5) * 0.18;
+        mesh.material.emissiveIntensity = 0.12 + (wave * 0.5 + 0.5) * 0.12;
       }
     }
   }

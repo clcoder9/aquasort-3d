@@ -33,16 +33,80 @@ function createCausticTexture() {
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
+  const cx = size * 0.5;
+  const cy = size * 0.5;
 
-  const grad = ctx.createRadialGradient(size / 2, size / 2, size * 0.04, size / 2, size / 2, size * 0.48);
-  grad.addColorStop(0, 'rgba(255, 255, 255, 0.85)');
-  grad.addColorStop(0.32, 'rgba(255, 255, 255, 0.52)');
-  grad.addColorStop(0.55, 'rgba(255, 255, 255, 0.22)');
-  grad.addColorStop(0.75, 'rgba(255, 255, 255, 0.08)');
-  grad.addColorStop(1, 'rgba(255, 255, 255, 0.0)');
-
-  ctx.fillStyle = grad;
+  // Soft outer refractive wash
+  const outer = ctx.createRadialGradient(cx, cy, size * 0.03, cx, cy, size * 0.48);
+  outer.addColorStop(0.0, 'rgba(255, 255, 255, 0.42)');
+  outer.addColorStop(0.32, 'rgba(255, 255, 255, 0.24)');
+  outer.addColorStop(0.62, 'rgba(255, 255, 255, 0.08)');
+  outer.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = outer;
   ctx.fillRect(0, 0, size, size);
+
+  // Focused luminous lens core offset slightly forward-right
+  const coreX = cx + size * 0.06;
+  const coreY = cy - size * 0.03;
+  const core = ctx.createRadialGradient(coreX, coreY, 2, coreX, coreY, size * 0.20);
+  core.addColorStop(0.0, 'rgba(255, 255, 255, 0.96)');
+  core.addColorStop(0.35, 'rgba(255, 255, 255, 0.55)');
+  core.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = core;
+  ctx.fillRect(0, 0, size, size);
+
+  // Curved caustic crescent & delicate concentric refractive filaments
+  ctx.save();
+  ctx.filter = 'blur(3.2px)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+  ctx.lineWidth = 8;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.ellipse(cx + 6, cy, size * 0.27, size * 0.21, -0.18, -0.95, 1.05);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.46)';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.ellipse(cx - 2, cy + 4, size * 0.34, size * 0.25, -0.12, -1.25, 1.35);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.30)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, size * 0.16, size * 0.12, 0.2, 0.2, Math.PI * 1.4);
+  ctx.stroke();
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createTableReflectionTexture() {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  // Soft bottle-shaped vertical streak fading smoothly down the tabletop
+  const vGrad = ctx.createLinearGradient(0, 0, 0, size);
+  vGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.88)');
+  vGrad.addColorStop(0.28, 'rgba(255, 255, 255, 0.48)');
+  vGrad.addColorStop(0.68, 'rgba(255, 255, 255, 0.14)');
+  vGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = vGrad;
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.globalCompositeOperation = 'destination-in';
+  const hGrad = ctx.createRadialGradient(size * 0.5, size * 0.12, size * 0.08, size * 0.5, size * 0.32, size * 0.52);
+  hGrad.addColorStop(0.0, 'rgba(0, 0, 0, 1)');
+  hGrad.addColorStop(0.62, 'rgba(0, 0, 0, 0.72)');
+  hGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = hGrad;
+  ctx.fillRect(0, 0, size, size);
+  ctx.globalCompositeOperation = 'source-over';
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.needsUpdate = true;
@@ -76,6 +140,11 @@ function getShelfTextures(themeId, baseColorHex) {
   bumpCanvas.height = height;
   const bCtx = bumpCanvas.getContext('2d');
 
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = width;
+  roughCanvas.height = height;
+  const rCtx = roughCanvas.getContext('2d');
+
   const base = new THREE.Color(baseColorHex);
   const rBase = Math.round(base.r * 255);
   const gBase = Math.round(base.g * 255);
@@ -85,9 +154,11 @@ function getShelfTextures(themeId, baseColorHex) {
   cCtx.fillRect(0, 0, width, height);
   bCtx.fillStyle = 'rgb(128, 128, 128)';
   bCtx.fillRect(0, 0, width, height);
+  rCtx.fillStyle = 'rgb(118, 118, 118)';
+  rCtx.fillRect(0, 0, width, height);
 
   if (themeId === 'zen') {
-    // Brushed slate / stone subtle horizontal strata
+    // Brushed slate / stone subtle horizontal strata with matte crevice roughness
     for (let y = 0; y < height; y += 2) {
       const wave = Math.sin(y * 0.08) * 8 + (Math.random() - 0.5) * 10;
       const shade = Math.max(-22, Math.min(22, Math.round(wave)));
@@ -96,17 +167,24 @@ function getShelfTextures(themeId, baseColorHex) {
       const bv = Math.max(80, Math.min(180, 128 + shade * 2));
       bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
       bCtx.fillRect(0, y, width, 2);
+      // Darker/glossier smooth stone peaks vs lighter/matter strata crevices
+      const rv = Math.max(76, Math.min(182, 124 - shade * 2));
+      rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
+      rCtx.fillRect(0, y, width, 2);
     }
     // Fine bamboo / stone flecks
     for (let i = 0; i < 420; i++) {
       const x = Math.random() * width;
       const y = Math.random() * height;
       const w = 14 + Math.random() * 44;
-      cCtx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.08)';
+      const bright = Math.random() > 0.5;
+      cCtx.fillStyle = bright ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.08)';
       cCtx.fillRect(x, y, w, 1.5);
+      rCtx.fillStyle = bright ? 'rgba(84,84,84,0.4)' : 'rgba(176,176,176,0.45)';
+      rCtx.fillRect(x, y, w, 1.5);
     }
   } else {
-    // Warm natural wood grain (oak/walnut)
+    // Warm natural wood grain (oak/walnut) with satin varnish vs matte pore roughness
     for (let y = 0; y < height; y++) {
       const primary = Math.sin(y * 0.14) * 12;
       const secondary = Math.sin(y * 0.43 + 1.1) * 5;
@@ -118,10 +196,15 @@ function getShelfTextures(themeId, baseColorHex) {
       const bv = Math.max(70, Math.min(190, Math.round(128 + grain * 2.2)));
       bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
       bCtx.fillRect(0, y, width, 1);
+
+      const rv = Math.max(78, Math.min(182, Math.round(108 - grain * 2.4)));
+      rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
+      rCtx.fillRect(0, y, width, 1);
     }
     // Long flowing wood fibers
     cCtx.lineWidth = 1.4;
     bCtx.lineWidth = 1.2;
+    rCtx.lineWidth = 1.3;
     for (let i = 0; i < 65; i++) {
       const y0 = Math.random() * height;
       const amp = 2 + Math.random() * 5;
@@ -129,20 +212,25 @@ function getShelfTextures(themeId, baseColorHex) {
       const dark = Math.random() > 0.35;
       cCtx.strokeStyle = dark ? 'rgba(28,14,6,0.16)' : 'rgba(255,228,196,0.09)';
       bCtx.strokeStyle = dark ? 'rgba(90,90,90,0.35)' : 'rgba(170,170,170,0.3)';
+      rCtx.strokeStyle = dark ? 'rgba(176,176,176,0.48)' : 'rgba(80,80,80,0.38)';
       cCtx.beginPath();
       bCtx.beginPath();
+      rCtx.beginPath();
       for (let x = 0; x <= width; x += 24) {
         const y = y0 + Math.sin(x * freq + i) * amp;
         if (x === 0) {
           cCtx.moveTo(x, y);
           bCtx.moveTo(x, y);
+          rCtx.moveTo(x, y);
         } else {
           cCtx.lineTo(x, y);
           bCtx.lineTo(x, y);
+          rCtx.lineTo(x, y);
         }
       }
       cCtx.stroke();
       bCtx.stroke();
+      rCtx.stroke();
     }
   }
 
@@ -159,7 +247,13 @@ function getShelfTextures(themeId, baseColorHex) {
   bumpTex.repeat.set(2, 1);
   bumpTex.needsUpdate = true;
 
-  const bundle = { map: colorTex, bumpMap: bumpTex };
+  const roughTex = new THREE.CanvasTexture(roughCanvas);
+  roughTex.wrapS = THREE.RepeatWrapping;
+  roughTex.wrapT = THREE.RepeatWrapping;
+  roughTex.repeat.set(2, 1);
+  roughTex.needsUpdate = true;
+
+  const bundle = { map: colorTex, bumpMap: bumpTex, roughnessMap: roughTex };
   SHELF_TEXTURE_CACHE.set(themeId, bundle);
   return bundle;
 }
@@ -189,7 +283,7 @@ const THEME_MOTE_COLORS = {
 
 const MOTE_COUNT = 36;
 const SPARKLE_GEO = new THREE.OctahedronGeometry(0.065, 0);
-const BUBBLE_GEO = new THREE.SphereGeometry(0.024, 6, 6);
+const BUBBLE_GEO = new THREE.SphereGeometry(0.015, 6, 6);
 const MAX_SPARKLES = 128;
 const MAX_BUBBLES = 96; // 16 bottles * 6 bubbles
 
@@ -234,6 +328,8 @@ export class SceneManager {
     this.pmrem = null;
     this.contactShadowTexture = createContactShadowTexture();
     this.causticTexture = createCausticTexture();
+    this.tableReflectionTexture = createTableReflectionTexture();
+    this.causticOffset = new THREE.Vector2(0.32, -0.18);
     this.pourAnimator = null;
     this.backgroundManager = new BackgroundManager();
 
@@ -271,7 +367,9 @@ export class SceneManager {
     this.pourAnimator = new PourAnimator(this.scene);
     this.pourAnimator.setReducedMotion(this.reducedMotion);
     this.backgroundManager.updateCoverAspect(this.scene, w, h);
-    const initialTheme = this.backgroundManager.applyTheme(0, this.scene, this.lights);
+    const initialTheme = this.backgroundManager.applyTheme(0, this.scene, this.lights, (t, tex) => {
+      this.applyStudioEnvironment(t, tex?.userData?.sourceImage || null);
+    });
     this.applyStudioEnvironment(initialTheme);
 
     window.addEventListener('resize', () => this.onWindowResize());
@@ -291,9 +389,9 @@ export class SceneManager {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
     this.renderer.setSize(w, this.container.clientHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.transmissionResolutionScale = w < 768 ? 0.5 : 0.75;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.transmissionResolutionScale = w < 768 ? 0.5 : 0.85;
+    this.renderer.toneMapping = THREE.AgXToneMapping;
+    this.renderer.toneMappingExposure = 1.02;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
@@ -311,11 +409,13 @@ export class SceneManager {
   }
 
   initInstancedPools() {
-    const bubbleMat = new THREE.MeshBasicMaterial({
+    // Opaque glistening micro-bubbles so they render inside the glass transmission buffer
+    const bubbleMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      transparent: true,
-      opacity: 0.36,
-      depthWrite: false
+      emissive: 0xdbeafe,
+      emissiveIntensity: 0.32,
+      roughness: 0.04,
+      metalness: 0.1
     });
     this.bubbleMesh = new THREE.InstancedMesh(BUBBLE_GEO, bubbleMat, MAX_BUBBLES);
     this.bubbleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -379,25 +479,69 @@ export class SceneManager {
     this.scene.add(this.ambientMotes);
   }
 
+  cycleBackground() {
+    const theme = this.backgroundManager.nextTheme(this.scene, this.lights, (t, tex) => {
+      this.applyStudioEnvironment(t, tex?.userData?.sourceImage || null);
+    });
+    this.applyStudioEnvironment(theme);
+    return theme;
+  }
+
+  setRandomBackground() {
+    const theme = this.backgroundManager.randomize(this.scene, this.lights, (t, tex) => {
+      this.applyStudioEnvironment(t, tex?.userData?.sourceImage || null);
+    });
+    this.applyStudioEnvironment(theme);
+    return theme;
+  }
+
   /**
-   * Builds & caches a studio softbox PMREM environment harmonized with the active background theme
+   * Builds & caches a photo-derived PMREM environment harmonized with the active background
    */
-  applyStudioEnvironment(theme = ENV_THEMES[0]) {
+  applyStudioEnvironment(theme = ENV_THEMES[0], sourceImage = null) {
     if (!this.pmrem) return;
     this.currentEnvTheme = theme || ENV_THEMES[0];
-    BottleMesh.setThemeColors(this.currentEnvTheme.sunColor, this.currentEnvTheme.rimColor);
+    const t = this.currentEnvTheme;
+    const sunPos = Array.isArray(t.sunPosition) && t.sunPosition.length === 3 ? t.sunPosition : [-10, 14, 9];
+
+    BottleMesh.setThemeColors(t.sunColor, t.rimColor, sunPos);
+    LiquidMesh.setSunDirection(sunPos);
+
+    // Project caustics away from the active theme's real sun/window vector
+    const dirLen = Math.hypot(sunPos[0], sunPos[2]) || 1;
+    this.causticOffset.set((-sunPos[0] / dirLen) * 0.42, (-sunPos[2] / dirLen) * 0.24);
+
+    const reflectivity = t.tableReflectivity ?? 0.28;
+    const showReflections = this.currentRows <= 1;
+    this.bottles.forEach((b) => {
+      if (b.causticGlow) {
+        b.causticGlow.position.set(
+          b.basePos.x + this.causticOffset.x,
+          b.basePos.y + 0.018,
+          b.basePos.z + this.causticOffset.y
+        );
+      }
+      if (b.tableReflection) {
+        b.tableReflection.visible = showReflections && (b.tableReflectionFactor || 0) > 0;
+        b.tableReflectionBaseOpacity = reflectivity * (b.tableReflectionFactor || 0);
+        b.tableReflection.material.opacity = b.tableReflectionBaseOpacity;
+      }
+    });
+
     if (this.ambientMotes) {
-      const moteHex = THEME_MOTE_COLORS[this.currentEnvTheme.id] ?? THEME_MOTE_COLORS.kitchen;
+      const moteHex = THEME_MOTE_COLORS[t.id] ?? THEME_MOTE_COLORS.kitchen;
       this.ambientMotes.material.color.setHex(moteHex);
     }
-    this.updateShelfTheme(this.currentEnvTheme);
-    const id = this.currentEnvTheme.id || 'kitchen';
-    if (this.envCache.has(id)) {
-      this.scene.environment = this.envCache.get(id).texture;
+    this.updateShelfTheme(t);
+
+    const id = t.id || 'kitchen';
+    const cacheKey = sourceImage ? `${id}_photo` : `${id}_fallback`;
+    if (this.envCache.has(cacheKey)) {
+      this.scene.environment = this.envCache.get(cacheKey).texture;
       return;
     }
 
-    const c = theme?.envColors || {
+    const c = t.envColors || {
       shell: 0x162033,
       left: 0xffffff,
       right: 0xfff1d6,
@@ -407,10 +551,39 @@ export class SceneManager {
     };
 
     const envScene = new THREE.Scene();
+    const tempTextures = [];
 
-    const roomGeo = new THREE.BoxGeometry(24, 18, 24);
-    const roomMat = new THREE.MeshBasicMaterial({ color: c.shell, side: THREE.BackSide });
-    envScene.add(new THREE.Mesh(roomGeo, roomMat));
+    if (sourceImage) {
+      // Seamless horizontal-mirrored panoramic dome derived directly from the active photograph
+      const envCanvas = document.createElement('canvas');
+      envCanvas.width = 512;
+      envCanvas.height = 256;
+      const eCtx = envCanvas.getContext('2d');
+      eCtx.drawImage(sourceImage, 0, 0, 256, 256);
+      eCtx.save();
+      eCtx.translate(512, 0);
+      eCtx.scale(-1, 1);
+      eCtx.drawImage(sourceImage, 0, 0, 256, 256);
+      eCtx.restore();
+
+      const envPhotoTex = new THREE.CanvasTexture(envCanvas);
+      envPhotoTex.colorSpace = THREE.SRGBColorSpace;
+      envPhotoTex.mapping = THREE.EquirectangularReflectionMapping;
+      envPhotoTex.needsUpdate = true;
+      tempTextures.push(envPhotoTex);
+
+      const domeGeo = new THREE.SphereGeometry(20, 32, 16);
+      const domeMat = new THREE.MeshBasicMaterial({
+        map: envPhotoTex,
+        color: 0xd8d8d8,
+        side: THREE.BackSide
+      });
+      envScene.add(new THREE.Mesh(domeGeo, domeMat));
+    } else {
+      const roomGeo = new THREE.BoxGeometry(24, 18, 24);
+      const roomMat = new THREE.MeshBasicMaterial({ color: c.shell, side: THREE.BackSide });
+      envScene.add(new THREE.Mesh(roomGeo, roomMat));
+    }
 
     const addSoftbox = (color, intensity, pos, rot, size) => {
       const geo = new THREE.PlaneGeometry(size[0], size[1]);
@@ -424,28 +597,36 @@ export class SceneManager {
       envScene.add(mesh);
     };
 
-    addSoftbox(c.left, 2.8, [-9.5, 2.5, 3.5], [0, Math.PI / 2.2, 0], [2.4, 12]);
-    addSoftbox(c.right, 2.25, [9.5, 2.0, 2.8], [0, -Math.PI / 2.2, 0], [2.0, 11]);
-    addSoftbox(c.top, 1.9, [0, 8.6, 2.0], [Math.PI / 2, 0, 0], [10, 4.5]);
-    addSoftbox(c.rear, 2.15, [-2.5, 4.0, -10.5], [0, 0, 0], [12, 3.0]);
-    addSoftbox(c.floor, 0.55, [0, -8.5, 0], [-Math.PI / 2, 0, 0], [18, 18]);
+    if (Array.isArray(t.pmremHotspots) && t.pmremHotspots.length > 0) {
+      t.pmremHotspots.forEach((h) => addSoftbox(h.color, h.intensity, h.pos, h.rot, h.size));
+    } else {
+      addSoftbox(c.left, 2.8, [-9.5, 2.5, 3.5], [0, Math.PI / 2.2, 0], [2.4, 12]);
+      addSoftbox(c.right, 2.25, [9.5, 2.0, 2.8], [0, -Math.PI / 2.2, 0], [2.0, 11]);
+      addSoftbox(c.top, 1.9, [0, 8.6, 2.0], [Math.PI / 2, 0, 0], [10, 4.5]);
+      addSoftbox(c.rear, 2.15, [-2.5, 4.0, -10.5], [0, 0, 0], [12, 3.0]);
+      addSoftbox(c.floor, 0.55, [0, -8.5, 0], [-Math.PI / 2, 0, 0], [18, 18]);
+    }
 
-    const rt = this.pmrem.fromScene(envScene, 0.025);
-    this.envCache.set(id, rt);
+    const rt = this.pmrem.fromScene(envScene, 0.015);
+    this.envCache.set(cacheKey, rt);
     this.scene.environment = rt.texture;
 
     envScene.traverse((obj) => {
       if (obj.geometry) obj.geometry.dispose();
       if (obj.material) obj.material.dispose();
     });
+    tempTextures.forEach((tex) => tex.dispose());
   }
 
   initLights() {
-    const ambient = new THREE.AmbientLight(0xfbeada, 0.9);
+    const ambient = new THREE.AmbientLight(0xfff1e0, 0.16);
     this.scene.add(ambient);
 
-    const sun = new THREE.DirectionalLight(0xfff4e0, 2.1);
-    sun.position.set(6, 18, 12);
+    const hemi = new THREE.HemisphereLight(0xfff8ee, 0x7a6a58, 0.70);
+    this.scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight(0xfff5e4, 2.35);
+    sun.position.set(-10, 14, 9);
     sun.castShadow = true;
     sun.shadow.mapSize.width = 1024;
     sun.shadow.mapSize.height = 1024;
@@ -455,14 +636,16 @@ export class SceneManager {
     sun.shadow.camera.right = 14;
     sun.shadow.camera.top = 16;
     sun.shadow.camera.bottom = -12;
-    sun.shadow.bias = -0.0005;
+    sun.shadow.radius = 2.8;
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.02;
     this.scene.add(sun);
 
-    const rim = new THREE.DirectionalLight(0xdbeafe, 1.0);
-    rim.position.set(-6, 8, -6);
+    const rim = new THREE.DirectionalLight(0xffdfba, 0.85);
+    rim.position.set(9, 9, -6);
     this.scene.add(rim);
 
-    this.lights = { ambient, sun, rim };
+    this.lights = { ambient, hemi, sun, rim };
   }
 
   initTable() {
@@ -619,21 +802,42 @@ export class SceneManager {
 
   updateBottleCaustic(bottle, segments) {
     if (!bottle || !bottle.causticGlow) return;
+    const reflectivity = this.currentEnvTheme?.tableReflectivity ?? 0.28;
+    const showReflection = this.currentRows <= 1;
+
     if (!segments || segments.length === 0) {
-      bottle.causticBaseOpacity = 0;
-      bottle.causticGlow.material.opacity = 0;
-      bottle.causticGlow.visible = false;
+      bottle.causticGlow.material.color.setHex(0xf8fafc);
+      bottle.causticBaseOpacity = 0.22;
+      bottle.causticGlow.material.opacity = 0.22;
+      bottle.causticGlow.visible = true;
+      if (bottle.tableReflection) {
+        bottle.tableReflectionFactor = 0.28;
+        bottle.tableReflectionBaseOpacity = reflectivity * 0.28;
+        bottle.tableReflection.material.color.setHex(0xe2e8f0);
+        bottle.tableReflection.material.opacity = bottle.tableReflectionBaseOpacity;
+        bottle.tableReflection.visible = showReflection;
+      }
       return;
     }
+
     const bottom = segments[0];
     const isHidden = bottom.isMystery && !bottom.isRevealed;
     const isComplete = isBottleDataComplete(segments, this.bottleCapacity);
-    const hex = isHidden ? '#64748b' : bottom.hex;
-    const baseOpacity = isHidden ? 0.16 : isComplete ? 0.48 : 0.34;
+    const hex = isHidden ? '#3b4252' : bottom.hex;
+    const baseOpacity = isHidden ? 0.20 : isComplete ? 0.56 : 0.40;
     bottle.causticGlow.material.color.set(hex);
     bottle.causticBaseOpacity = baseOpacity;
     bottle.causticGlow.material.opacity = baseOpacity;
     bottle.causticGlow.visible = true;
+
+    if (bottle.tableReflection) {
+      const reflFactor = isHidden ? 0.35 : isComplete ? 0.95 : 0.72;
+      bottle.tableReflectionFactor = reflFactor;
+      bottle.tableReflectionBaseOpacity = reflectivity * reflFactor;
+      bottle.tableReflection.material.color.set(hex);
+      bottle.tableReflection.material.opacity = bottle.tableReflectionBaseOpacity;
+      bottle.tableReflection.visible = showReflection;
+    }
   }
 
   disposeBottle(bottle) {
@@ -663,6 +867,11 @@ export class SceneManager {
         });
       }
     });
+    if (bottle.halo) {
+      this.scene.remove(bottle.halo);
+      if (bottle.halo.geometry && !bottle.halo.geometry.userData?.shared) bottle.halo.geometry.dispose();
+      if (bottle.halo.material && !bottle.halo.material.userData?.shared) bottle.halo.material.dispose();
+    }
     if (bottle.contactShadow) {
       this.scene.remove(bottle.contactShadow);
       bottle.contactShadow.geometry.dispose();
@@ -672,6 +881,11 @@ export class SceneManager {
       this.scene.remove(bottle.causticGlow);
       bottle.causticGlow.geometry.dispose();
       bottle.causticGlow.material.dispose();
+    }
+    if (bottle.tableReflection) {
+      this.scene.remove(bottle.tableReflection);
+      bottle.tableReflection.geometry.dispose();
+      bottle.tableReflection.material.dispose();
     }
   }
 
@@ -717,11 +931,58 @@ export class SceneManager {
       const tex = getShelfTextures(themeId, sc.wood);
       this.shelfMaterials.wood.map = tex.map;
       this.shelfMaterials.wood.bumpMap = tex.bumpMap;
+      this.shelfMaterials.wood.roughnessMap = tex.roughnessMap;
       this.shelfMaterials.wood.color.setHex(0xffffff);
       this.shelfMaterials.wood.needsUpdate = true;
     }
     if (this.shelfMaterials.trim) this.shelfMaterials.trim.color.setHex(sc.trim);
     if (this.shelfMaterials.post) this.shelfMaterials.post.color.setHex(sc.post);
+  }
+
+  createBeveledPlankGeometry(width, thickness, depth) {
+    const hw = depth * 0.5;
+    const hh = thickness * 0.5;
+    const b = Math.min(0.032, hh * 0.35);
+    const shape = new THREE.Shape();
+    shape.moveTo(-hw + b, -hh);
+    shape.lineTo(hw - b, -hh);
+    shape.lineTo(hw, -hh + b);
+    shape.lineTo(hw, hh - b);
+    shape.lineTo(hw - b, hh);
+    shape.lineTo(-hw + b, hh);
+    shape.lineTo(-hw, hh - b);
+    shape.lineTo(-hw, -hh + b);
+    shape.closePath();
+
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: width,
+      bevelEnabled: true,
+      bevelThickness: 0.025,
+      bevelSize: 0.02,
+      bevelSegments: 2,
+      curveSegments: 1
+    });
+    // Extruded along +Z; rotate so length runs along X, thickness along Y, depth along Z
+    geo.rotateY(Math.PI / 2);
+    geo.center();
+
+    // Normalize UVs so wood/slate grain runs horizontally along plank length (X)
+    const pos = geo.attributes.position;
+    const norm = geo.attributes.normal;
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < pos.count; i++) {
+      const px = pos.getX(i);
+      const py = pos.getY(i);
+      const pz = pos.getZ(i);
+      const ny = Math.abs(norm.getY(i));
+      const u = (px + width * 0.5) / Math.max(0.001, width);
+      const v = ny > 0.5
+        ? (pz + depth * 0.5) / Math.max(0.001, depth)
+        : (py + thickness * 0.5) / Math.max(0.001, thickness);
+      uv.setXY(i, u, v);
+    }
+    uv.needsUpdate = true;
+    return geo;
   }
 
   buildShelfRack(layout) {
@@ -767,32 +1028,41 @@ export class SceneManager {
       map: shelfTex.map,
       bumpMap: shelfTex.bumpMap,
       bumpScale: 0.024,
-      roughness: 0.44,
+      roughness: 1.0,
+      roughnessMap: shelfTex.roughnessMap,
       metalness: 0.06,
-      envMapIntensity: 0.9
+      envMapIntensity: 0.95
     });
     const trimMat = new THREE.MeshStandardMaterial({
       color: sc.trim,
-      roughness: 0.24,
-      metalness: 0.78,
-      envMapIntensity: 1.45
+      roughness: 0.22,
+      metalness: 0.84,
+      envMapIntensity: 1.6
     });
     const postMat = new THREE.MeshStandardMaterial({
       color: sc.post,
-      roughness: 0.50,
-      metalness: 0.28,
-      envMapIntensity: 0.8
+      roughness: 0.46,
+      metalness: 0.30,
+      envMapIntensity: 0.85
+    });
+    const aoMat = new THREE.MeshBasicMaterial({
+      color: 0x05080f,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false
     });
 
     this.shelfMaterials = { wood: woodMat, trim: trimMat, post: postMat };
     this.shelfGroup = new THREE.Group();
     this.shelfGroup.name = 'apothecaryShelfRack';
 
-    const plankGeo = new THREE.BoxGeometry(shelfWidth, shelfThickness, shelfDepth);
+    const plankGeo = this.createBeveledPlankGeometry(shelfWidth, shelfThickness, shelfDepth);
     const trimGeo = new THREE.BoxGeometry(shelfWidth + 0.06, 0.06, 0.065);
     const trimLipGeo = new THREE.BoxGeometry(shelfWidth + 0.08, 0.024, 0.08);
     const railGeo = new THREE.BoxGeometry(shelfWidth - 0.3, 0.08, 0.18);
     const bracketGeo = new THREE.BoxGeometry(0.11, 0.26, shelfDepth * 0.62);
+    const aoStripGeo = new THREE.PlaneGeometry(0.32, shelfDepth * 0.68);
+    const postAoGeo = new THREE.PlaneGeometry(0.42, 0.28);
     const postOffsetX = shelfWidth * 0.5 - 0.34;
 
     for (let r = 0; r < layout.rows; r++) {
@@ -821,6 +1091,18 @@ export class SceneManager {
         bracket.position.set(bx, rowY - shelfThickness - 0.11, -0.18);
         bracket.castShadow = true;
         this.shelfGroup.add(bracket);
+
+        // Subtle contact-AO strip at bracket/plank intersection
+        const aoStrip = new THREE.Mesh(aoStripGeo, aoMat);
+        aoStrip.rotation.x = Math.PI / 2;
+        aoStrip.position.set(bx, rowY - shelfThickness - 0.022, -0.18);
+        this.shelfGroup.add(aoStrip);
+
+        // Subtle contact-AO strip at post/plank rear intersection
+        const postAo = new THREE.Mesh(postAoGeo, aoMat);
+        postAo.rotation.x = -Math.PI / 2;
+        postAo.position.set(bx, rowY + 0.022, -shelfDepth * 0.42);
+        this.shelfGroup.add(postAo);
       });
     }
 
@@ -894,6 +1176,12 @@ export class SceneManager {
       bottleObj.group.scale.setScalar(0.05);
     }
 
+    // Grounded optical selection/target ring mounted flat on tabletop/shelf
+    if (bottleObj.halo) {
+      bottleObj.halo.position.set(pos.x, pos.y + 0.020, pos.z);
+      this.scene.add(bottleObj.halo);
+    }
+
     const shadowSize = Math.max(1.45, (bottleObj.spec?.baseRadius || 0.45) * 3.1);
     const shadowGeo = new THREE.PlaneGeometry(shadowSize, shadowSize * 0.88);
     const shadowMat = new THREE.MeshBasicMaterial({
@@ -910,9 +1198,29 @@ export class SceneManager {
     bottleObj.contactShadow = contactShadow;
     this.contactShadows.push(contactShadow);
 
-    // Subtle color-tinted caustic glow pool beneath each bottle matching bottom layer
-    const causticSize = shadowSize * 1.18;
-    const causticGeo = new THREE.PlaneGeometry(causticSize, causticSize * 0.92);
+    // Subtle tabletop specular reflection quad (visible on single-row tabletops only)
+    const reflGeo = new THREE.PlaneGeometry(shadowSize * 0.72, shadowSize * 1.15);
+    const reflMat = new THREE.MeshBasicMaterial({
+      map: this.tableReflectionTexture,
+      color: 0xe2e8f0,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const tableReflection = new THREE.Mesh(reflGeo, reflMat);
+    tableReflection.rotation.x = -Math.PI / 2;
+    tableReflection.position.set(pos.x, pos.y + 0.009, pos.z + 0.48);
+    tableReflection.renderOrder = 0;
+    tableReflection.visible = false;
+    this.scene.add(tableReflection);
+    bottleObj.tableReflection = tableReflection;
+    bottleObj.tableReflectionBaseOpacity = 0;
+    bottleObj.tableReflectionFactor = 0;
+
+    // Sun-projected color-tinted filament caustic glow pool beneath each bottle
+    const causticSize = shadowSize * 1.24;
+    const causticGeo = new THREE.PlaneGeometry(causticSize, causticSize * 0.94);
     const causticMat = new THREE.MeshBasicMaterial({
       map: this.causticTexture,
       color: 0xffffff,
@@ -923,7 +1231,7 @@ export class SceneManager {
     });
     const causticGlow = new THREE.Mesh(causticGeo, causticMat);
     causticGlow.rotation.x = -Math.PI / 2;
-    causticGlow.position.set(pos.x, pos.y + 0.016, pos.z);
+    causticGlow.position.set(pos.x + this.causticOffset.x, pos.y + 0.018, pos.z + this.causticOffset.y);
     causticGlow.renderOrder = 1;
     causticGlow.visible = false;
     this.scene.add(causticGlow);
@@ -1020,10 +1328,21 @@ export class SceneManager {
     // Smoothly slide existing bottles into their updated coordinates
     this.bottles.forEach((b, idx) => {
       if (layout.positions[idx]) {
-        b.basePos.copy(layout.positions[idx]);
+        const p = layout.positions[idx];
+        b.basePos.copy(p);
         b.targetY = b.index === this.selectedBottleIndex
           ? b.basePos.y + (layout.rows >= 2 ? 0.46 : 0.65)
           : b.basePos.y;
+        if (b.halo) {
+          b.halo.position.set(p.x, p.y + 0.020, p.z);
+        }
+        if (b.causticGlow) {
+          b.causticGlow.position.set(p.x + this.causticOffset.x, p.y + 0.018, p.z + this.causticOffset.y);
+        }
+        if (b.tableReflection) {
+          b.tableReflection.position.set(p.x, p.y + 0.009, p.z + 0.48);
+          b.tableReflection.visible = layout.rows <= 1 && (b.tableReflectionFactor || 0) > 0;
+        }
       }
     });
 
@@ -1077,7 +1396,7 @@ export class SceneManager {
 
       targetZ = Math.max(distByHeight, distByWidth);
       targetY = centerY + 1.1;
-      lookY = centerY - 0.15;
+      lookY = centerY - 0.55;
     }
 
     this.camera.aspect = aspect;
@@ -1105,7 +1424,7 @@ export class SceneManager {
     this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
-    this.renderer.transmissionResolutionScale = w < 768 ? 0.5 : 0.75;
+    this.renderer.transmissionResolutionScale = w < 768 ? 0.5 : 0.85;
     this.updateCanvasRect();
     this.backgroundManager.updateCoverAspect(this.scene, w, h);
 
@@ -1129,11 +1448,18 @@ export class SceneManager {
           b.group.position.z = p.z;
           b.group.position.y = b.targetY;
         }
+        if (b.halo) {
+          b.halo.position.set(p.x, p.y + 0.020, p.z);
+        }
         if (b.contactShadow) {
           b.contactShadow.position.set(p.x, p.y + 0.012, p.z);
         }
         if (b.causticGlow) {
-          b.causticGlow.position.set(p.x, p.y + 0.016, p.z);
+          b.causticGlow.position.set(p.x + this.causticOffset.x, p.y + 0.018, p.z + this.causticOffset.y);
+        }
+        if (b.tableReflection) {
+          b.tableReflection.position.set(p.x, p.y + 0.009, p.z + 0.48);
+          b.tableReflection.visible = layout.rows <= 1 && (b.tableReflectionFactor || 0) > 0;
         }
       });
       if (isPouring) {
@@ -1444,21 +1770,29 @@ export class SceneManager {
           }
 
           if (bottleMoved) {
+            const liftDiv = this.currentRows >= 2 ? 0.46 : 0.65;
+            const lift = Math.max(0, Math.min(1, (b.group.position.y - b.basePos.y) / liftDiv));
             if (b.contactShadow) {
-              const liftDiv = this.currentRows >= 2 ? 0.46 : 0.65;
-              const lift = Math.max(0, Math.min(1, (b.group.position.y - b.basePos.y) / liftDiv));
               b.contactShadow.position.set(b.group.position.x, b.basePos.y + 0.012, b.basePos.z);
               b.contactShadow.material.opacity = THREE.MathUtils.lerp(0.44, 0.22, lift);
               const s = THREE.MathUtils.lerp(1.0, 0.84, lift);
               b.contactShadow.scale.set(s, s, 1);
             }
             if (b.causticGlow) {
-              const liftDiv = this.currentRows >= 2 ? 0.46 : 0.65;
-              const lift = Math.max(0, Math.min(1, (b.group.position.y - b.basePos.y) / liftDiv));
-              b.causticGlow.position.set(b.group.position.x, b.basePos.y + 0.016, b.basePos.z);
+              b.causticGlow.position.set(
+                b.group.position.x + this.causticOffset.x,
+                b.basePos.y + 0.018,
+                b.basePos.z + this.causticOffset.y
+              );
               b.causticGlow.material.opacity = (b.causticBaseOpacity || 0) * THREE.MathUtils.lerp(1.0, 0.35, lift);
               const cs = THREE.MathUtils.lerp(1.0, 0.86, lift);
               b.causticGlow.scale.set(cs, cs, 1);
+            }
+            if (b.tableReflection) {
+              b.tableReflection.position.set(b.group.position.x, b.basePos.y + 0.009, b.basePos.z + 0.48);
+              b.tableReflection.material.opacity = (b.tableReflectionBaseOpacity || 0) * THREE.MathUtils.lerp(1.0, 0.18, lift);
+              const rs = THREE.MathUtils.lerp(1.0, 0.82, lift);
+              b.tableReflection.scale.set(rs, rs, 1);
             }
           }
         } else if (b === this.draggingBottle) {
@@ -1471,6 +1805,11 @@ export class SceneManager {
             b.causticGlow.material.opacity = THREE.MathUtils.lerp(b.causticGlow.material.opacity, (b.causticBaseOpacity || 0) * 0.1, lerpFactor);
             const cs = THREE.MathUtils.lerp(b.causticGlow.scale.x, 0.76, lerpFactor);
             b.causticGlow.scale.set(cs, cs, 1);
+          }
+          if (b.tableReflection) {
+            b.tableReflection.material.opacity = THREE.MathUtils.lerp(b.tableReflection.material.opacity, (b.tableReflectionBaseOpacity || 0) * 0.05, lerpFactor);
+            const rs = THREE.MathUtils.lerp(b.tableReflection.scale.x, 0.74, lerpFactor);
+            b.tableReflection.scale.set(rs, rs, 1);
           }
         }
 
