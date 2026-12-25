@@ -20,8 +20,6 @@ export const ENV_THEMES = [
     rimIntensity: 0.85,
     shadowColor: 0x2d2218,
     shadowOpacity: 0.24,
-    tableReflectivity: 0.30,
-    tableRoughness: 0.14,
     dofTableStart: 0.66,
     pmremHotspots: [
       { color: 0xfff8eb, intensity: 2.4, pos: [-9.2, 2.2, 2.2], rot: [0, Math.PI / 2.2, 0], size: [3.6, 11] },
@@ -59,8 +57,6 @@ export const ENV_THEMES = [
     rimIntensity: 1.05,
     shadowColor: 0x071316,
     shadowOpacity: 0.30,
-    tableReflectivity: 0.48,
-    tableRoughness: 0.22,
     dofTableStart: 0.68,
     pmremHotspots: [
       { color: 0xf0fff4, intensity: 2.6, pos: [4.5, 8.0, -4.5], rot: [Math.PI / 2.4, 0, 0], size: [6.0, 5.5] },
@@ -98,8 +94,6 @@ export const ENV_THEMES = [
     rimIntensity: 0.9,
     shadowColor: 0x2a1d11,
     shadowOpacity: 0.26,
-    tableReflectivity: 0.14,
-    tableRoughness: 0.42,
     dofTableStart: 0.70,
     pmremHotspots: [
       { color: 0xfffbe6, intensity: 2.4, pos: [-9.2, 3.0, 2.5], rot: [0, Math.PI / 2.2, 0], size: [3.8, 11.5] },
@@ -138,7 +132,7 @@ function processBackgroundImage(image, theme = ENV_THEMES[0]) {
   canvas.height = height;
   const ctx = canvas.getContext('2d');
 
-  // 3-tier progressive optical DoF composite eliminates Orton halo ghosting at the tabletop horizon
+  // 2-tier progressive optical DoF composite softly separates the sharp 3D shelf from the room behind
   const rampStart = Math.max(0.05, dofTableStart - 0.14);
 
   // Tier 1: Distant creamy bokeh pass
@@ -147,13 +141,13 @@ function processBackgroundImage(image, theme = ENV_THEMES[0]) {
   ctx.drawImage(image, -farPad, -farPad, width + farPad * 2, height + farPad * 2);
   ctx.filter = 'none';
 
-  // Tier 2: Midground optical transition blur
+  // Tier 2: Gentle midground/foreground softening pass
   const midCanvas = document.createElement('canvas');
   midCanvas.width = width;
   midCanvas.height = height;
   const mCtx = midCanvas.getContext('2d');
-  mCtx.filter = 'blur(2.4px) brightness(0.93) contrast(1.01) saturate(0.99)';
-  const midPad = 10;
+  mCtx.filter = 'blur(3.0px) brightness(0.92) contrast(1.00) saturate(0.98)';
+  const midPad = 12;
   mCtx.drawImage(image, -midPad, -midPad, width + midPad * 2, height + midPad * 2);
   mCtx.filter = 'none';
 
@@ -169,28 +163,6 @@ function processBackgroundImage(image, theme = ENV_THEMES[0]) {
   mCtx.fillRect(0, 0, width, height);
   mCtx.globalCompositeOperation = 'source-over';
   ctx.drawImage(midCanvas, 0, 0);
-
-  // Tier 3: Crisp foreground tabletop pass
-  const sharpCanvas = document.createElement('canvas');
-  sharpCanvas.width = width;
-  sharpCanvas.height = height;
-  const sCtx = sharpCanvas.getContext('2d');
-  sCtx.filter = 'brightness(0.96) contrast(1.03) saturate(1.02)';
-  sCtx.drawImage(image, 0, 0, width, height);
-  sCtx.filter = 'none';
-
-  sCtx.globalCompositeOperation = 'destination-in';
-  const maskGrad = sCtx.createLinearGradient(0, 0, 0, height);
-  const sharpStart = Math.max(0.04, dofTableStart - 0.06);
-  const sharpFull = Math.min(0.98, dofTableStart + 0.04);
-  maskGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
-  maskGrad.addColorStop(sharpStart, 'rgba(0, 0, 0, 0)');
-  maskGrad.addColorStop(sharpFull, 'rgba(0, 0, 0, 1)');
-  maskGrad.addColorStop(1, 'rgba(0, 0, 0, 1)');
-  sCtx.fillStyle = maskGrad;
-  sCtx.fillRect(0, 0, width, height);
-  sCtx.globalCompositeOperation = 'source-over';
-  ctx.drawImage(sharpCanvas, 0, 0);
 
   // Subtle edge vignette for natural studio depth (keeps foreground & flasks bright)
   const vignette = ctx.createRadialGradient(
@@ -320,7 +292,6 @@ export class BackgroundManager {
       scene.background = tex;
       this.updateCoverAspect(scene, this.lastViewportW, this.lastViewportH);
       // Note: Do NOT overwrite scene.environment (keep photo-derived PMREM lighting!)
-      // Note: Do NOT overwrite tableMesh.material (ShadowMaterial should stay dark!)
       if (typeof onTextureReady === 'function') {
         onTextureReady(theme, tex);
       }

@@ -138,52 +138,6 @@ const ENV_DOME_FRAGMENT_SHADER = /* glsl */ `
   }
 `;
 
-const REFLECTION_VERTEX_SHADER = /* glsl */ `
-  uniform mat4 uReflMatrix;
-  varying vec4 vReflCoord;
-  varying vec3 vWorldPos;
-  varying vec2 vUv;
-  void main() {
-    vUv = uv;
-    vec4 wp = modelMatrix * vec4(position, 1.0);
-    vWorldPos = wp.xyz;
-    vReflCoord = uReflMatrix * wp;
-    gl_Position = projectionMatrix * viewMatrix * wp;
-  }
-`;
-
-const REFLECTION_FRAGMENT_SHADER = /* glsl */ `
-  uniform sampler2D uReflTex;
-  uniform sampler2D uDistortionMap;
-  uniform float uReflectivity;
-  uniform float uRoughness;
-  varying vec4 vReflCoord;
-  varying vec3 vWorldPos;
-  varying vec2 vUv;
-
-  void main() {
-    if (uReflectivity <= 0.004 || vReflCoord.w <= 0.001) discard;
-    vec2 projUv = (vReflCoord.xy / vReflCoord.w) * 0.5 + 0.5;
-    vec2 dist = (texture2D(uDistortionMap, vWorldPos.xz * 0.42).rg - 0.5) * 2.0;
-    float distStrength = 0.004 + uRoughness * 0.022;
-    vec2 sampleUv = clamp(projUv + dist * distStrength, vec2(0.002), vec2(0.998));
-
-    // Tiny 3-tap horizontal blur scaled by tabletop roughness
-    float tap = (0.0015 + uRoughness * 0.006);
-    vec4 c0 = texture2D(uReflTex, sampleUv);
-    vec4 c1 = texture2D(uReflTex, clamp(sampleUv + vec2(tap, 0.0), vec2(0.002), vec2(0.998)));
-    vec4 c2 = texture2D(uReflTex, clamp(sampleUv - vec2(tap, 0.0), vec2(0.002), vec2(0.998)));
-    vec4 refl = c0 * 0.5 + (c1 + c2) * 0.25;
-
-    // Fade softly with distance from the bottle line (z = 0)
-    float zFade = 1.0 - smoothstep(0.15, 3.8, abs(vWorldPos.z - 0.1));
-    float xFade = 1.0 - smoothstep(11.0, 17.5, abs(vWorldPos.x));
-    float alpha = refl.a * zFade * xFade * uReflectivity;
-    if (alpha < 0.004) discard;
-    gl_FragColor = vec4(refl.rgb, alpha);
-  }
-`;
-
 let SOFT_AO_TEXTURE = null;
 function createSoftAoTexture() {
   if (SOFT_AO_TEXTURE) return SOFT_AO_TEXTURE;
@@ -201,48 +155,6 @@ function createSoftAoTexture() {
   const tex = new THREE.CanvasTexture(canvas);
   tex.needsUpdate = true;
   SOFT_AO_TEXTURE = tex;
-  return tex;
-}
-
-const TABLE_DISTORTION_CACHE = new Map();
-function getTableDistortionTexture(themeId = 'kitchen') {
-  if (TABLE_DISTORTION_CACHE.has(themeId)) return TABLE_DISTORTION_CACHE.get(themeId);
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  const img = ctx.createImageData(size, size);
-  const tau = Math.PI * 2;
-  for (let y = 0; y < size; y++) {
-    const ny = (y / size) * tau;
-    for (let x = 0; x < size; x++) {
-      const nx = (x / size) * tau;
-      let dx = 0;
-      let dy = 0;
-      if (themeId === 'zen') {
-        dx = Math.sin(nx * 5.0 + Math.cos(ny * 4.0) * 1.1) * 0.65 + Math.cos(ny * 8.0) * 0.25;
-        dy = Math.cos(ny * 6.0 + Math.sin(nx * 3.0) * 0.8) * 0.65;
-      } else if (themeId === 'greenhouse') {
-        dx = Math.sin(ny * 12.0 + Math.sin(nx * 2.0) * 0.5) * 0.35;
-        dy = Math.cos(ny * 6.0) * 0.55;
-      } else {
-        dx = Math.sin(nx * 2.0 + ny * 3.0) * 0.28;
-        dy = Math.cos(ny * 2.0 - nx * 2.0) * 0.28;
-      }
-      const idx = (y * size + x) * 4;
-      img.data[idx] = Math.round(128 + dx * 60);
-      img.data[idx + 1] = Math.round(128 + dy * 60);
-      img.data[idx + 2] = 255;
-      img.data[idx + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.needsUpdate = true;
-  TABLE_DISTORTION_CACHE.set(themeId, tex);
   return tex;
 }
 
@@ -439,17 +351,10 @@ export class SceneManager {
     this.ambientMotes = null;
     this.moteSeeds = [];
     this.shadowsDirty = true;
-    this.reflectionDirty = true;
     this.corkBounces = [];
     this.shimmerFlashes = [];
     this.shakes = [];
     this.lights = {};
-    this.tableMesh = null;
-    this.reflectionMesh = null;
-    this.reflectionRT = null;
-    this.reflectionCamera = new THREE.PerspectiveCamera();
-    this.reflMatrix = new THREE.Matrix4();
-    this.lastLookY = 2.35;
     this.composer = null;
     this.bloomPass = null;
     this.isMobile = w < 768;
@@ -498,8 +403,6 @@ export class SceneManager {
 
     this.initRenderer();
     this.initLights();
-    this.initTable();
-    this.initPlanarReflection();
     this.initInstancedPools();
     this.initAmbientMotes();
     this.configurePostProcessing();
@@ -598,98 +501,8 @@ export class SceneManager {
     }
   }
 
-  initPlanarReflection() {
-    const w = this.container.clientWidth || window.innerWidth;
-    const h = this.container.clientHeight || window.innerHeight;
-    const rw = Math.max(128, Math.round(w * 0.35));
-    const rh = Math.max(128, Math.round(h * 0.35));
-
-    this.reflectionRT = new THREE.WebGLRenderTarget(rw, rh, {
-      minFilter: THREE.LinearFilter,
-      magFilter: THREE.LinearFilter,
-      depthBuffer: true
-    });
-
-    const reflGeo = new THREE.PlaneGeometry(36, 18);
-    const reflMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uReflTex: { value: this.reflectionRT.texture },
-        uReflMatrix: { value: this.reflMatrix },
-        uDistortionMap: { value: getTableDistortionTexture('kitchen') },
-        uReflectivity: { value: 0.30 },
-        uRoughness: { value: 0.14 }
-      },
-      vertexShader: REFLECTION_VERTEX_SHADER,
-      fragmentShader: REFLECTION_FRAGMENT_SHADER,
-      transparent: true,
-      blending: THREE.NormalBlending,
-      depthWrite: false
-    });
-
-    this.reflectionMesh = new THREE.Mesh(reflGeo, reflMat);
-    this.reflectionMesh.rotation.x = -Math.PI / 2;
-    this.reflectionMesh.position.y = 0.006;
-    this.reflectionMesh.renderOrder = 0;
-    this.scene.add(this.reflectionMesh);
-    this.reflectionDirty = true;
-  }
-
-  renderPlanarReflection() {
-    if (!this.reflectionRT || !this.reflectionMesh || this.currentRows > 1 || this.bottles.length === 0) return;
-
-    this.reflectionCamera.fov = this.camera.fov;
-    this.reflectionCamera.aspect = this.camera.aspect;
-    this.reflectionCamera.near = this.camera.near;
-    this.reflectionCamera.far = this.camera.far;
-    this.reflectionCamera.position.set(this.camera.position.x, -this.camera.position.y, this.camera.position.z);
-    this.reflectionCamera.up.set(0, 1, 0);
-    this.reflectionCamera.lookAt(0, -this.lastLookY, 0);
-    this.reflectionCamera.updateMatrixWorld();
-    this.reflectionCamera.updateProjectionMatrix();
-    this.reflMatrix.multiplyMatrices(this.reflectionCamera.projectionMatrix, this.reflectionCamera.matrixWorldInverse);
-
-    const prevBg = this.scene.background;
-    const prevTarget = this.renderer.getRenderTarget();
-    const prevClearAlpha = this.renderer.getClearAlpha();
-    const prevShadowNeeds = this.renderer.shadowMap.needsUpdate;
-    const hidden = [];
-    const hideTemp = (obj) => {
-      if (obj && obj.visible) {
-        obj.visible = false;
-        hidden.push(obj);
-      }
-    };
-
-    this.scene.background = null;
-    hideTemp(this.tableMesh);
-    hideTemp(this.reflectionMesh);
-    hideTemp(this.ambientMotes);
-    for (let i = 0; i < this.bottles.length; i++) {
-      const b = this.bottles[i];
-      hideTemp(b.groundDecal);
-      // Skip glassMesh transmission pass so planar reflection stays ultra-fast
-      hideTemp(b.glassMesh);
-    }
-
-    this.renderer.shadowMap.needsUpdate = false;
-    this.renderer.setRenderTarget(this.reflectionRT);
-    this.renderer.setClearAlpha(0);
-    this.renderer.clear();
-    this.renderer.render(this.scene, this.reflectionCamera);
-    this.renderer.setRenderTarget(prevTarget);
-    this.renderer.setClearAlpha(prevClearAlpha);
-    this.renderer.shadowMap.needsUpdate = prevShadowNeeds;
-
-    this.scene.background = prevBg;
-    for (let i = 0; i < hidden.length; i++) {
-      hidden[i].visible = true;
-    }
-    this.reflectionDirty = false;
-  }
-
   markShadowsDirty() {
     this.shadowsDirty = true;
-    this.reflectionDirty = true;
   }
 
   initInstancedPools() {
@@ -807,24 +620,12 @@ export class SceneManager {
     BottleMesh.setThemeColors(t.sunColor, t.rimColor, sunPos, rimPos);
     LiquidMesh.setSunDirection(sunPos);
 
-    if (this.tableMesh?.material) {
-      this.tableMesh.material.color.setHex(t.shadowColor ?? 0x080d18);
-      this.tableMesh.material.opacity = t.shadowOpacity ?? 0.26;
-    }
-
     // Project caustics away from the active theme's real sun/window vector (in normalized decal space)
     const dirLen = Math.hypot(sunPos[0], sunPos[2]) || 1;
     this.causticOffset.set((-sunPos[0] / dirLen) * 0.24, (-sunPos[2] / dirLen) * 0.14);
     this.causticAngle = Math.atan2(this.causticOffset.y, this.causticOffset.x);
 
     const id = t.id || 'kitchen';
-    const reflectivity = t.tableReflectivity ?? 0.28;
-    if (this.reflectionMesh?.material?.uniforms) {
-      this.reflectionMesh.material.uniforms.uReflectivity.value = reflectivity;
-      this.reflectionMesh.material.uniforms.uRoughness.value = t.tableRoughness ?? 0.18;
-      this.reflectionMesh.material.uniforms.uDistortionMap.value = getTableDistortionTexture(id);
-      this.reflectionMesh.visible = this.currentRows <= 1;
-    }
 
     const sColor = new THREE.Color(t.shadowColor ?? 0x080d18);
     this.bottles.forEach((b) => {
@@ -841,7 +642,6 @@ export class SceneManager {
       this.ambientMotes.material.color.setHex(moteHex);
     }
     this.updateShelfTheme(t);
-    this.reflectionDirty = true;
 
     const cacheKey = sourceImage ? `${id}_photo_hdr` : `${id}_fallback`;
     if (this.envCache.has(cacheKey)) {
@@ -955,19 +755,6 @@ export class SceneManager {
     this.scene.add(rim);
 
     this.lights = { ambient, hemi, sun, rim };
-  }
-
-  initTable() {
-    const tableGeo = new THREE.PlaneGeometry(40, 30);
-    const tableMat = new THREE.ShadowMaterial({
-      color: 0x080d18,
-      opacity: 0.26
-    });
-    this.tableMesh = new THREE.Mesh(tableGeo, tableMat);
-    this.tableMesh.rotation.x = -Math.PI / 2;
-    this.tableMesh.position.y = 0.0;
-    this.tableMesh.receiveShadow = true;
-    this.scene.add(this.tableMesh);
   }
 
   clearHint() {
@@ -1293,27 +1080,15 @@ export class SceneManager {
   }
 
   buildShelfRack(layout) {
-    if (layout.rows <= 1) {
-      this.disposeShelfRack();
-      if (this.tableMesh) this.tableMesh.visible = true;
-      if (this.reflectionMesh) this.reflectionMesh.visible = true;
-      if (this.pourAnimator) {
-        this.pourAnimator.setShelfLayout({ rows: 1, maxRowY: 0, shelfFrontZ: 0 });
-      }
-      return;
-    }
-
     const shelfDepth = 1.62;
     const shelfThickness = 0.22;
     const shelfWidth = layout.maxCol * layout.spacingX + 1.45;
     this.shelfHalfWidth = shelfWidth * 0.5;
-    if (this.tableMesh) this.tableMesh.visible = false;
-    if (this.reflectionMesh) this.reflectionMesh.visible = false;
     if (this.pourAnimator) {
       this.pourAnimator.setShelfLayout({
         rows: layout.rows,
         maxRowY: (layout.rows - 1) * layout.rowSpacingY,
-        shelfFrontZ: shelfDepth * 0.5 + 0.04
+        shelfFrontZ: layout.rows > 1 ? shelfDepth * 0.5 + 0.04 : 0
       });
     }
 
@@ -1407,18 +1182,20 @@ export class SceneManager {
         aoStrip.position.set(bx, rowY - shelfThickness - 0.022, -0.18);
         this.shelfGroup.add(aoStrip);
 
-        // Feathered contact-AO gradient at post/plank rear intersection
-        const postAo = new THREE.Mesh(postAoGeo, aoMat);
-        postAo.rotation.x = -Math.PI / 2;
-        postAo.position.set(bx, rowY + 0.022, -shelfDepth * 0.42);
-        this.shelfGroup.add(postAo);
+        // Feathered contact-AO gradient at post/plank rear intersection (multi-row racks only)
+        if (layout.rows > 1) {
+          const postAo = new THREE.Mesh(postAoGeo, aoMat);
+          postAo.rotation.x = -Math.PI / 2;
+          postAo.position.set(bx, rowY + 0.022, -shelfDepth * 0.42);
+          this.shelfGroup.add(postAo);
+        }
       });
     }
 
-    // Two rear vertical support posts extending down past viewport bottom (y = -3.0) so racks feel grounded
+    // Two rear vertical support posts extending well past viewport bottom (y = -12.0) so racks feel grounded
     const topShelfY = (layout.rows - 1) * layout.rowSpacingY;
-    const postTopY = topShelfY + 0.18;
-    const postBottomY = -3.0;
+    const postTopY = layout.rows > 1 ? topShelfY + 0.18 : -0.02;
+    const postBottomY = -12.0;
     const totalRackHeight = postTopY - postBottomY;
     const postGeo = new THREE.BoxGeometry(0.16, totalRackHeight, 0.18);
     const postCenterY = (postTopY + postBottomY) * 0.5;
@@ -1670,16 +1447,16 @@ export class SceneManager {
 
     if (layout.rows <= 1) {
       if (aspect < 1.0) {
-        const reqWidth = layout.maxCol * layout.spacingX + 1.0;
+        const reqWidth = layout.maxCol * layout.spacingX + 2.0;
         targetZ = Math.max(12.2, (reqWidth * 0.5) / (Math.tan(halfFovRad) * aspect));
-        targetY = 3.2;
+        targetY = 2.95;
       } else {
         const reqWidth = layout.maxCol * layout.spacingX + 2.2;
         const distByWidth = (reqWidth * 0.5) / (Math.tan(halfFovRad) * aspect);
-        targetZ = Math.max(8.6, distByWidth);
-        targetY = 3.35;
+        targetZ = Math.max(9.2, distByWidth);
+        targetY = 3.05;
       }
-      lookY = 2.35;
+      lookY = 2.0;
     } else {
       const minY = -0.25;
       const maxY = (layout.rows - 1) * layout.rowSpacingY + 4.75;
@@ -1695,12 +1472,10 @@ export class SceneManager {
       lookY = centerY - 0.55;
     }
 
-    this.lastLookY = lookY;
     this.camera.aspect = aspect;
     this.camera.position.set(0, targetY, targetZ);
     this.camera.lookAt(0, lookY, 0);
     this.camera.updateProjectionMatrix();
-    this.reflectionDirty = true;
 
     // Tighten directional light shadow frustum to active board for sharper shadows & faster fills
     if (this.lights?.sun?.shadow?.camera) {
@@ -1709,7 +1484,7 @@ export class SceneManager {
       sc.left = -halfW;
       sc.right = halfW;
       sc.top = Math.max(6.0, this.maxRowY + 5.5);
-      sc.bottom = -1.5;
+      sc.bottom = -2.0;
       sc.updateProjectionMatrix();
       this.markShadowsDirty();
     }
@@ -1725,10 +1500,6 @@ export class SceneManager {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.renderer.transmissionResolutionScale = this.isMobile ? 0.5 : 0.85;
-    if (this.reflectionRT) {
-      this.reflectionRT.setSize(Math.max(128, Math.round(w * 0.35)), Math.max(128, Math.round(h * 0.35)));
-      this.reflectionDirty = true;
-    }
     this.configurePostProcessing();
     this.updateCanvasRect();
     this.backgroundManager.updateCoverAspect(this.scene, w, h);
@@ -2228,10 +1999,6 @@ export class SceneManager {
       if (anyMoved || this.shadowsDirty) {
         this.renderer.shadowMap.needsUpdate = true;
         this.shadowsDirty = false;
-      }
-
-      if (this.currentRows <= 1 && (anyMoved || this.reflectionDirty)) {
-        this.renderPlanarReflection();
       }
 
       if (this.composer) {
