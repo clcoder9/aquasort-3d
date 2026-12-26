@@ -14,7 +14,7 @@
   <link rel="stylesheet" href="./src/style.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
 </head>
 <body>
   <div id="app">
@@ -24,13 +24,13 @@
     <!-- Top HUD Header -->
     <header id="hud-header" class="glass-panel">
       <div class="hud-group-left">
-        <button id="btn-levels" class="hud-btn" title="Level Map" aria-label="Level Map">🗺️</button>
-        <button id="btn-journal" class="hud-btn has-badge" title="Alchemist's Journal (J)" aria-label="Alchemist's Journal">
+        <button id="btn-levels" class="hud-btn" title="Level Map" aria-label="Level Map" data-i18n-title="hud.levelMap" data-i18n-aria="hud.levelMap">🗺️</button>
+        <button id="btn-journal" class="hud-btn has-badge" title="Alchemist's Journal (J)" aria-label="Alchemist's Journal" data-i18n-title="hud.journal" data-i18n-aria="hud.journalAria">
           📖
           <span id="journal-unread-dot" class="hud-unread-dot" hidden aria-hidden="true"></span>
         </button>
-        <button id="btn-shop" class="hud-btn" title="Skins & Themes" aria-label="Skins and Themes">🧪</button>
-        <button id="btn-daily" class="hud-btn" title="Daily Challenge" aria-label="Daily Challenge">📅</button>
+        <button id="btn-shop" class="hud-btn" title="Skins & Themes" aria-label="Skins and Themes" data-i18n-title="hud.shop" data-i18n-aria="hud.shopAria">🧪</button>
+        <button id="btn-daily" class="hud-btn" title="Daily Challenge" aria-label="Daily Challenge" data-i18n-title="hud.daily" data-i18n-aria="hud.daily">📅</button>
       </div>
 
       <div class="level-badge">
@@ -43,9 +43,26 @@
           <span class="star-icon">⭐</span>
           <span id="stars-count">0</span>
         </div>
-        <button id="btn-bg" class="hud-btn" title="Change Background (B)" aria-label="Change Background">🖼️</button>
-        <button id="btn-sound" class="hud-btn" title="Toggle Audio (M)" aria-label="Toggle Audio">🔊</button>
-        <button id="btn-settings" class="hud-btn" title="Settings" aria-label="Settings">⚙️</button>
+        <button id="btn-bg" class="hud-btn" title="Change Background (B)" aria-label="Change Background" data-i18n-title="hud.bg" data-i18n-aria="hud.bgAria">🖼️</button>
+        <button id="btn-sound" class="hud-btn" title="Toggle Audio (M)" aria-label="Toggle Audio" data-i18n-title="hud.sound" data-i18n-aria="hud.soundAria">🔊</button>
+        <div class="lang-switcher" id="lang-switcher">
+          <button id="btn-lang" type="button" class="hud-btn lang-hud-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="lang-menu" title="Change Language" aria-label="Change Language" data-i18n-title="hud.language" data-i18n-aria="hud.language">
+            <span id="btn-lang-flag" class="flag-icon" aria-hidden="true"></span>
+          </button>
+          <div id="lang-menu" class="lang-menu glass-panel" role="menu" aria-labelledby="btn-lang" hidden>
+            <button type="button" class="lang-option" role="menuitemradio" aria-checked="true" data-lang="en" lang="en">
+              <span class="flag-icon" data-flag="en" aria-hidden="true"></span>
+              <span class="lang-option-name">English</span>
+              <span class="lang-option-check" aria-hidden="true">✓</span>
+            </button>
+            <button type="button" class="lang-option" role="menuitemradio" aria-checked="false" data-lang="th" lang="th">
+              <span class="flag-icon" data-flag="th" aria-hidden="true"></span>
+              <span class="lang-option-name">ไทย</span>
+              <span class="lang-option-check" aria-hidden="true">✓</span>
+            </button>
+          </div>
+        </div>
+        <button id="btn-settings" class="hud-btn" title="Settings" aria-label="Settings" data-i18n-title="hud.settings" data-i18n-aria="hud.settings">⚙️</button>
       </div>
     </header>
 
@@ -53,29 +70,29 @@
     <div id="combo-badge" class="combo-badge" aria-live="polite"></div>
 
     <!-- Optional Quick Finish Pill (shown only when all bottles are single-color & revealed) -->
-    <button id="btn-quick-finish" class="quick-finish-btn" type="button" hidden>✨ Quick Finish</button>
+    <button id="btn-quick-finish" class="quick-finish-btn" type="button" hidden data-i18n="hud.quickFinish">✨ Quick Finish</button>
 
     <!-- Bottom Action Toolbar -->
     <footer id="hud-footer" class="glass-panel">
-      <button id="btn-undo" class="action-btn" title="Undo Move">
+      <button id="btn-undo" class="action-btn" title="Undo Move" data-i18n-title="hud.undoTitle">
         <span class="btn-icon">↩️</span>
-        <span class="btn-label">Undo</span>
+        <span class="btn-label" data-i18n="hud.undo">Undo</span>
       </button>
 
-      <button id="btn-extra-bottle" class="action-btn" title="Add Extra Bottle (+1)">
+      <button id="btn-extra-bottle" class="action-btn" title="Add Extra Bottle (+1)" data-i18n-title="hud.extraBottleTitle">
         <span class="btn-icon">🍾</span>
-        <span class="btn-label">+1 Bottle</span>
+        <span class="btn-label" data-i18n="hud.extraBottle">+1 Bottle</span>
         <span id="extra-bottle-tag" class="btn-tag">2 Left</span>
       </button>
 
-      <button id="btn-hint" class="action-btn" title="Smart Hint">
+      <button id="btn-hint" class="action-btn" title="Smart Hint" data-i18n-title="hud.hintTitle">
         <span class="btn-icon">💡</span>
-        <span class="btn-label">Hint</span>
+        <span class="btn-label" data-i18n="hud.hint">Hint</span>
       </button>
 
-      <button id="btn-give-up" class="action-btn" title="Give Up or Restart">
+      <button id="btn-give-up" class="action-btn" title="Give Up or Restart" data-i18n-title="hud.giveUpTitle">
         <span class="btn-icon">🏳️</span>
-        <span class="btn-label">Give Up</span>
+        <span class="btn-label" data-i18n="hud.giveUp">Give Up</span>
       </button>
     </footer>
 
@@ -83,13 +100,13 @@
     <dialog id="modal-victory" class="modal-dialog" closedby="none" aria-labelledby="victory-title">
       <div class="modal-card victory-card">
         <div class="victory-scroll-body">
-          <h2 id="victory-title" class="modal-title" style="color: #38bdf8;">Level Completed! 🎉</h2>
+          <h2 id="victory-title" class="modal-title" style="color: #38bdf8;" data-i18n="victory.titleCampaign">Level Completed! 🎉</h2>
           <div class="victory-stars" id="victory-stars-container">
             <span class="star-filled">⭐</span>
             <span class="star-filled">⭐</span>
             <span class="star-filled">⭐</span>
           </div>
-          <div id="victory-best-badge" class="new-best-badge" hidden>🏆 New Best Moves!</div>
+          <div id="victory-best-badge" class="new-best-badge" hidden data-i18n="victory.newBest">🏆 New Best Moves!</div>
           <p id="victory-stats-text" style="color: var(--text-muted); margin-bottom: 12px; font-weight: 600;">
             Completed in 8 moves (Par: 8)
           </p>
@@ -97,8 +114,8 @@
           <div id="victory-next-preview" class="next-preview"></div>
         </div>
         <div class="victory-actions">
-          <button id="btn-next-level" type="button" class="btn-primary">Next Level ➔</button>
-          <button id="btn-replay-level" type="button" class="btn-secondary">Replay</button>
+          <button id="btn-next-level" type="button" class="btn-primary" data-i18n="victory.nextLevel">Next Level ➔</button>
+          <button id="btn-replay-level" type="button" class="btn-secondary" data-i18n="victory.replay">Replay</button>
         </div>
       </div>
     </dialog>
@@ -107,16 +124,16 @@
     <dialog id="modal-levels" class="modal-dialog" closedby="any" aria-labelledby="levels-title">
       <div class="modal-card">
         <div class="modal-header">
-          <h2 id="levels-title" class="modal-title">Level Select (1 - 1,000)</h2>
-          <button type="button" class="modal-close-btn" data-close="modal-levels" aria-label="Close">&times;</button>
+          <h2 id="levels-title" class="modal-title" data-i18n="levels.title">Level Select (1 - 1,000)</h2>
+          <button type="button" class="modal-close-btn" data-close="modal-levels" aria-label="Close" data-i18n-aria="levels.close">&times;</button>
         </div>
         <div class="modal-body">
           <div id="level-grid-container" class="level-grid"></div>
         </div>
         <div class="level-pagination">
-          <button id="btn-page-prev" type="button" class="btn-secondary" style="width: auto; padding: 6px 14px; margin: 0;">◀ Prev</button>
+          <button id="btn-page-prev" type="button" class="btn-secondary" style="width: auto; padding: 6px 14px; margin: 0;" data-i18n="levels.prev">◀ Prev</button>
           <span id="pagination-label" style="font-weight: 700; font-size: 0.9rem;">Levels 1 - 25</span>
-          <button id="btn-page-next" type="button" class="btn-secondary" style="width: auto; padding: 6px 14px; margin: 0;">Next ▶</button>
+          <button id="btn-page-next" type="button" class="btn-secondary" style="width: auto; padding: 6px 14px; margin: 0;" data-i18n="levels.next">Next ▶</button>
         </div>
       </div>
     </dialog>
@@ -125,14 +142,14 @@
     <dialog id="modal-shop" class="modal-dialog" closedby="any" aria-labelledby="shop-title">
       <div class="modal-card">
         <div class="modal-header">
-          <h2 id="shop-title" class="modal-title">Bottle Skins & Themes</h2>
-          <button type="button" class="modal-close-btn" data-close="modal-shop" aria-label="Close">&times;</button>
+          <h2 id="shop-title" class="modal-title" data-i18n="shop.title">Bottle Skins & Themes</h2>
+          <button type="button" class="modal-close-btn" data-close="modal-shop" aria-label="Close" data-i18n-aria="levels.close">&times;</button>
         </div>
         <div class="modal-body">
-          <h3 style="font-size: 0.95rem; color: var(--accent-cyan); margin: 6px 0;">Bottle Shapes</h3>
+          <h3 style="font-size: 0.95rem; color: var(--accent-cyan); margin: 6px 0;" data-i18n="shop.bottleShapes">Bottle Shapes</h3>
           <div class="unlock-grid" id="skins-grid"></div>
 
-          <h3 style="font-size: 0.95rem; color: var(--accent-gold); margin: 18px 0 6px 0;">Liquid Color Palettes</h3>
+          <h3 style="font-size: 0.95rem; color: var(--accent-gold); margin: 18px 0 6px 0;" data-i18n="shop.liquidPalettes">Liquid Color Palettes</h3>
           <div class="unlock-grid" id="themes-grid"></div>
         </div>
       </div>
@@ -142,39 +159,39 @@
     <dialog id="modal-daily" class="modal-dialog" closedby="any" aria-labelledby="daily-title">
       <div class="modal-card">
         <div class="modal-header">
-          <h2 id="daily-title" class="modal-title">Daily & Challenge Modes</h2>
-          <button type="button" class="modal-close-btn" data-close="modal-daily" aria-label="Close">&times;</button>
+          <h2 id="daily-title" class="modal-title" data-i18n="daily.title">Daily & Challenge Modes</h2>
+          <button type="button" class="modal-close-btn" data-close="modal-daily" aria-label="Close" data-i18n-aria="levels.close">&times;</button>
         </div>
         <div class="modal-body" style="text-align: center; padding: 6px 0;">
-          <div id="daily-date-label" style="font-size: 1.15rem; font-weight: 800; color: var(--accent-gold); margin-bottom: 6px;">
+          <div id="daily-date-label" style="font-size: 1.15rem; font-weight: 800; color: var(--accent-gold); margin-bottom: 6px;" data-i18n="daily.defaultDate">
             Today's Special Puzzle
           </div>
-          <p style="color: var(--text-muted); font-size: 0.84rem; margin-bottom: 12px;">
+          <p style="color: var(--text-muted); font-size: 0.84rem; margin-bottom: 12px;" data-i18n="daily.subtitle">
             Solve the daily puzzle for +3 bonus stars, or try special twist modes!
           </p>
           <div style="background: rgba(255,255,255,0.06); padding: 12px; border-radius: 14px; margin-bottom: 14px;">
-            <div style="font-size: 0.8rem; color: var(--text-muted);">Current Daily Streak</div>
+            <div style="font-size: 0.8rem; color: var(--text-muted);" data-i18n="daily.currentStreak">Current Daily Streak</div>
             <div id="daily-streak-display" style="font-size: 1.7rem; font-weight: 800; color: #f59e0b;">🔥 0 Days</div>
             <div id="daily-streak-pips" class="streak-pips" aria-hidden="true"></div>
           </div>
-          <button id="btn-start-daily" type="button" class="btn-primary">📅 Play Today's Challenge</button>
+          <button id="btn-start-daily" type="button" class="btn-primary" data-i18n="daily.playToday">📅 Play Today's Challenge</button>
 
           <div class="challenge-grid">
             <button id="btn-mode-blitz" type="button" class="challenge-card">
-              <span class="challenge-title">⚡ Timed Blitz (90s)</span>
+              <span class="challenge-title" data-i18n="daily.blitzTitle">⚡ Timed Blitz (90s)</span>
               <span id="blitz-best-label" class="challenge-desc">Best: 0 Solved</span>
             </button>
             <button id="btn-mode-locked" type="button" class="challenge-card">
-              <span class="challenge-title">🔒 Locked Bottle</span>
-              <span class="challenge-desc">Complete 1 color to unlock</span>
+              <span class="challenge-title" data-i18n="daily.lockedTitle">🔒 Locked Bottle</span>
+              <span class="challenge-desc" data-i18n="daily.lockedDesc">Complete 1 color to unlock</span>
             </button>
             <button id="btn-mode-tall" type="button" class="challenge-card">
-              <span class="challenge-title">🧪 Tall 5-Layer</span>
-              <span class="challenge-desc">Deep 5-segment carafes</span>
+              <span class="challenge-title" data-i18n="daily.tallTitle">🧪 Tall 5-Layer</span>
+              <span class="challenge-desc" data-i18n="daily.tallDesc">Deep 5-segment carafes</span>
             </button>
             <button id="btn-mode-colortarget" type="button" class="challenge-card">
-              <span class="challenge-title">🎯 Color Target</span>
-              <span class="challenge-desc">1 bottle accepts 1 color</span>
+              <span class="challenge-title" data-i18n="daily.colorTargetTitle">🎯 Color Target</span>
+              <span class="challenge-desc" data-i18n="daily.colorTargetDesc">1 bottle accepts 1 color</span>
             </button>
           </div>
         </div>
@@ -185,16 +202,16 @@
     <dialog id="modal-giveup" class="modal-dialog" closedby="any" aria-labelledby="giveup-title">
       <div class="modal-card">
         <div class="modal-header">
-          <h2 id="giveup-title" class="modal-title">Need Assistance? 🏳️</h2>
-          <button type="button" class="modal-close-btn" data-close="modal-giveup" aria-label="Close">&times;</button>
+          <h2 id="giveup-title" class="modal-title" data-i18n="giveup.title">Need Assistance? 🏳️</h2>
+          <button type="button" class="modal-close-btn" data-close="modal-giveup" aria-label="Close" data-i18n-aria="levels.close">&times;</button>
         </div>
         <div class="modal-body">
-          <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 18px;">
+          <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 18px;" data-i18n="giveup.defaultMsg">
             Every level is 100% mathematically solvable, but sometimes a fresh perspective helps!
           </p>
-          <button id="btn-giveup-restart" type="button" class="btn-secondary" style="margin-top: 6px;">🔄 Restart Level (Fresh Slate)</button>
-          <button id="btn-giveup-autosolve" type="button" class="btn-secondary" style="margin-top: 6px;">✨ Watch Auto-Solve Solution</button>
-          <button id="btn-giveup-skip" type="button" class="btn-secondary" style="margin-top: 6px; color: #fca5a5;">⏩ Skip to Next Level</button>
+          <button id="btn-giveup-restart" type="button" class="btn-secondary" style="margin-top: 6px;" data-i18n="giveup.restart">🔄 Restart Level (Fresh Slate)</button>
+          <button id="btn-giveup-autosolve" type="button" class="btn-secondary" style="margin-top: 6px;" data-i18n="giveup.autoSolve">✨ Watch Auto-Solve Solution</button>
+          <button id="btn-giveup-skip" type="button" class="btn-secondary" style="margin-top: 6px; color: #fca5a5;" data-i18n="giveup.skip">⏩ Skip to Next Level</button>
         </div>
       </div>
     </dialog>
@@ -203,21 +220,21 @@
     <dialog id="modal-journal" class="modal-dialog journal-dialog" closedby="any" aria-labelledby="journal-title">
       <div class="modal-card journal-card">
         <div class="modal-header">
-          <h2 id="journal-title" class="modal-title">📖 Alchemist's Journal</h2>
-          <button type="button" class="modal-close-btn" data-close="modal-journal" aria-label="Close">&times;</button>
+          <h2 id="journal-title" class="modal-title" data-i18n="journal.title">📖 Alchemist's Journal</h2>
+          <button type="button" class="modal-close-btn" data-close="modal-journal" aria-label="Close" data-i18n-aria="levels.close">&times;</button>
         </div>
         <div class="modal-body journal-body">
           <div class="journal-section-header">
-            <span class="journal-section-label" style="margin: 0;">Collected Keepsakes</span>
+            <span class="journal-section-label" style="margin: 0;" data-i18n="journal.collectedKeepsakes">Collected Keepsakes</span>
             <span id="journal-keepsakes-count" class="journal-count-pill">0 / 100</span>
           </div>
           <div id="journal-keepsakes-shelf" class="keepsakes-shelf"></div>
 
-          <div class="journal-section-label" style="margin-top: 14px;">Volumes</div>
-          <div id="journal-volume-pills" class="volume-pills" role="tablist" aria-label="Story Volumes"></div>
+          <div class="journal-section-label" style="margin-top: 14px;" data-i18n="journal.volumes">Volumes</div>
+          <div id="journal-volume-pills" class="volume-pills" role="tablist" aria-label="Story Volumes" data-i18n-aria="journal.volumesAria"></div>
 
-          <div class="journal-section-label" style="margin-top: 8px;">Chapters</div>
-          <div id="journal-chapter-pills" class="chapter-pills" role="tablist" aria-label="Story Chapters"></div>
+          <div class="journal-section-label" style="margin-top: 8px;" data-i18n="journal.chapters">Chapters</div>
+          <div id="journal-chapter-pills" class="chapter-pills" role="tablist" aria-label="Story Chapters" data-i18n-aria="journal.chaptersAria"></div>
 
           <div id="journal-chapter-showcase" class="journal-showcase"></div>
           <div id="journal-entries-list" class="journal-entries-list"></div>
@@ -229,44 +246,61 @@
     <dialog id="modal-settings" class="modal-dialog" closedby="any" aria-labelledby="settings-title">
       <div class="modal-card">
         <div class="modal-header">
-          <h2 id="settings-title" class="modal-title">⚙️ Settings</h2>
-          <button type="button" class="modal-close-btn" data-close="modal-settings" aria-label="Close">&times;</button>
+          <h2 id="settings-title" class="modal-title" data-i18n="settings.title">⚙️ Settings</h2>
+          <button type="button" class="modal-close-btn" data-close="modal-settings" aria-label="Close" data-i18n-aria="levels.close">&times;</button>
         </div>
         <div class="modal-body settings-body">
           <div class="settings-list">
+            <div class="setting-row setting-row-lang">
+              <div class="setting-info">
+                <div class="setting-label" data-i18n="settings.languageLabel">🌐 Language</div>
+                <div class="setting-desc" data-i18n="settings.languageDesc">Choose display language (auto-detects browser locale)</div>
+              </div>
+              <div class="lang-segmented" role="group" aria-label="Select language" data-i18n-aria="lang.selectLanguage">
+                <button type="button" class="lang-seg-btn" data-lang="en" aria-pressed="true" lang="en">
+                  <span class="flag-icon" data-flag="en" aria-hidden="true"></span>
+                  <span>EN</span>
+                </button>
+                <button type="button" class="lang-seg-btn" data-lang="th" aria-pressed="false" lang="th">
+                  <span class="flag-icon" data-flag="th" aria-hidden="true"></span>
+                  <span>ไทย</span>
+                </button>
+              </div>
+            </div>
+
             <label class="setting-row" for="setting-audio-toggle">
               <div class="setting-info">
-                <div class="setting-label">🔊 Sound Effects</div>
-                <div class="setting-desc">Play glass clinks, pours, and chimes</div>
+                <div class="setting-label" data-i18n="settings.soundLabel">🔊 Sound Effects</div>
+                <div class="setting-desc" data-i18n="settings.soundDesc">Play glass clinks, pours, and chimes</div>
               </div>
               <input id="setting-audio-toggle" class="setting-switch" type="checkbox" checked>
             </label>
 
             <label class="setting-row" for="setting-sync-bg-toggle">
               <div class="setting-info">
-                <div class="setting-label">🖼️ Sync Room to Story Chapter</div>
-                <div class="setting-desc">Auto-match the 3D room to your active chapter</div>
+                <div class="setting-label" data-i18n="settings.syncBgLabel">🖼️ Sync Room to Story Chapter</div>
+                <div class="setting-desc" data-i18n="settings.syncBgDesc">Auto-match the 3D room to your active chapter</div>
               </div>
               <input id="setting-sync-bg-toggle" class="setting-switch" type="checkbox" checked>
             </label>
           </div>
 
-          <div class="journal-section-label" style="margin-top: 16px;">Your Journey</div>
+          <div class="journal-section-label" style="margin-top: 16px;" data-i18n="settings.yourJourney">Your Journey</div>
           <div id="settings-summary-grid" class="settings-summary-grid"></div>
 
           <div class="settings-danger-zone">
-            <div class="danger-zone-title">Fresh Start</div>
-            <p class="danger-zone-desc">
+            <div class="danger-zone-title" data-i18n="settings.freshStart">Fresh Start</div>
+            <p class="danger-zone-desc" data-i18n="settings.freshStartDesc">
               Want to replay the story from Chapter 1, Level 1? Resetting clears all progress locally on this device.
             </p>
-            <button id="btn-reset-request" type="button" class="btn-danger-outline">🔄 Reset All Progress</button>
+            <button id="btn-reset-request" type="button" class="btn-danger-outline" data-i18n="settings.resetBtn">🔄 Reset All Progress</button>
             <div id="reset-confirm-box" class="reset-confirm-box" hidden>
-              <p class="reset-confirm-text">
+              <p class="reset-confirm-text" data-i18n-html="settings.resetConfirmHtml">
                 This will reset all levels, stars, daily streaks, unlocked skins/themes, and Journal entries back to <strong>Level 1</strong>. This cannot be undone.
               </p>
               <div class="reset-confirm-actions">
-                <button id="btn-reset-cancel" type="button" class="btn-secondary" style="margin: 0;">Cancel</button>
-                <button id="btn-reset-confirm" type="button" class="btn-danger-solid">Yes, Reset to Level 1</button>
+                <button id="btn-reset-cancel" type="button" class="btn-secondary" style="margin: 0;" data-i18n="settings.cancel">Cancel</button>
+                <button id="btn-reset-confirm" type="button" class="btn-danger-solid" data-i18n="settings.confirmReset">Yes, Reset to Level 1</button>
               </div>
             </div>
           </div>

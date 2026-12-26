@@ -4,6 +4,8 @@ import { AUTHORED_CHAPTERS } from './chapters/index.js';
 import { VOLUME_CHAPTERS, VOLUMES_META } from './volumes/index.js';
 import { EndlessChronicles } from './EndlessChronicles.js';
 import { ENV_THEMES } from '../render/BackgroundManager.js';
+import { i18n } from '../i18n/I18nManager.js';
+import { VOLUME_TITLES_TH, CHAPTERS_TH } from './translations/th.js';
 
 export const CHAPTER_SIZE = 10;
 export const VOLUME_SIZE = 10;
@@ -15,57 +17,69 @@ const DEFAULT_BG_IMAGE = ENV_THEMES[0]?.image || './backgrounds/bg_kitchen.jpg';
 
 const normalizedCache = new Map();
 
-function normalizeEntry(raw, fallbackStep) {
+function normalizeEntry(raw, fallbackStep, lang = 'en') {
+  const isTh = lang === 'th';
+  const defaultElixir = isTh ? `โอสถอะเตอลิเยร์ ${fallbackStep}` : `Atelier Brew ${fallbackStep}`;
+  const defaultEntry = isTh
+    ? 'บันทึกเงียบงันถูกจารึกลงตรงขอบหน้าสมุดของคุณ'
+    : 'A quiet note settles into the margin of your journal.';
+  const defaultTeaser = isTh
+    ? 'ความลับอีกอย่างรออยู่หลังการเทครั้งถัดไป'
+    : 'Another secret waits behind the next pour.';
+
   if (Array.isArray(raw)) {
     return {
       step: fallbackStep,
-      elixir: raw[0] || `Atelier Brew ${fallbackStep}`,
-      entry: raw[1] || 'A quiet note settles into the margin of your journal.',
-      nextTeaser: raw[2] || 'Another secret waits behind the next pour.'
+      elixir: raw[0] || defaultElixir,
+      entry: raw[1] || defaultEntry,
+      nextTeaser: raw[2] || defaultTeaser
     };
   }
   return {
     step: fallbackStep,
-    elixir: raw?.elixir || `Atelier Brew ${fallbackStep}`,
-    entry: raw?.entry || 'A quiet note settles into the margin of your journal.',
-    nextTeaser: raw?.nextTeaser || 'Another secret waits behind the next pour.'
+    elixir: raw?.elixir || defaultElixir,
+    entry: raw?.entry || defaultEntry,
+    nextTeaser: raw?.nextTeaser || defaultTeaser
   };
 }
 
-function normalizeChapter(rawChapter, chapterNumber, isAuthored) {
+function normalizeChapter(rawChapter, chapterNumber, isAuthored, lang = 'en', contentLang = lang) {
   const bgId = THEME_IMAGE_BY_ID.has(rawChapter.backgroundId)
     ? rawChapter.backgroundId
     : DEFAULT_BG_ID;
   const bgImage = THEME_IMAGE_BY_ID.get(bgId) || DEFAULT_BG_IMAGE;
 
   const volumeNumber = rawChapter.volumeNumber || StoryManager.getVolumeNumberForChapter(chapterNumber);
-  const volumeTitle =
-    rawChapter.volumeTitle ||
-    VOLUMES_META.get(volumeNumber) ||
-    `Volume ${volumeNumber}: Endless Chronicles`;
+  const volumeTitle = lang === 'th'
+    ? StoryManager.getVolumeTitle(volumeNumber, 'th')
+    : (rawChapter.volumeTitle || StoryManager.getVolumeTitle(volumeNumber, 'en'));
 
   const entries = Array.from({ length: CHAPTER_SIZE }, (_, idx) => {
     const step = idx + 1;
     const found =
       (rawChapter.entries || []).find((e) => !Array.isArray(e) && e?.step === step) ||
       rawChapter.entries?.[idx];
-    return normalizeEntry(found, step);
+    return normalizeEntry(found, step, contentLang);
   });
 
+  const isContentTh = contentLang === 'th';
   return {
     chapterNumber,
     volumeNumber,
     volumeTitle,
     isAuthored,
-    title: rawChapter.title || `Chapter ${chapterNumber}`,
-    location: rawChapter.location || `Chapter ${chapterNumber}`,
+    contentLang,
+    title: rawChapter.title || (isContentTh ? `บทที่ ${chapterNumber}` : `Chapter ${chapterNumber}`),
+    location: rawChapter.location || (isContentTh ? `บทที่ ${chapterNumber}` : `Chapter ${chapterNumber}`),
     summary: rawChapter.summary || '',
     backgroundId: bgId,
     backgroundImage: bgImage,
     keepsake: rawChapter.keepsake || {
       icon: '✨',
-      name: `Chapter ${chapterNumber} Seal`,
-      description: 'A keepsake earned by completing every level of this chapter.'
+      name: isContentTh ? `ตราประจำบทที่ ${chapterNumber}` : `Chapter ${chapterNumber} Seal`,
+      description: isContentTh
+        ? 'ของที่ระลึกที่ได้รับเมื่อผ่านครบทุกด่านของบทนี้'
+        : 'A keepsake earned by completing every level of this chapter.'
     },
     entries
   };
@@ -111,30 +125,44 @@ export class StoryManager {
     return { start, end: start + VOLUME_SIZE - 1 };
   }
 
-  static getVolumeTitle(volumeNum) {
+  static getVolumeTitle(volumeNum, lang = i18n.getLanguage()) {
     const v = Math.max(1, Math.floor(volumeNum || 1));
+    if (lang === 'th') {
+      return VOLUME_TITLES_TH.get(v) || `เล่มที่ ${v}: บันทึกไร้ที่สิ้นสุด`;
+    }
     return VOLUMES_META.get(v) || `Volume ${v}: Endless Chronicles`;
   }
 
-  static getChapter(chapterNum) {
+  static getChapter(chapterNum, lang = i18n.getLanguage()) {
     const ch = Math.max(1, Math.floor(chapterNum || 1));
-    if (normalizedCache.has(ch)) {
-      return normalizedCache.get(ch);
+    const cacheKey = `${lang}:${ch}`;
+    if (normalizedCache.has(cacheKey)) {
+      return normalizedCache.get(cacheKey);
     }
 
     const override = AUTHORED_CHAPTERS.get(ch);
     const volumeCh = VOLUME_CHAPTERS.get(ch);
+    const thChapter = lang === 'th' ? CHAPTERS_TH.get(ch) : null;
 
     let chapter;
-    if (override) {
-      chapter = normalizeChapter(override, ch, true);
+    if (thChapter) {
+      const base = override || volumeCh || {};
+      chapter = normalizeChapter(
+        { ...base, ...thChapter, backgroundId: thChapter.backgroundId || base.backgroundId },
+        ch,
+        true,
+        lang,
+        'th'
+      );
+    } else if (override) {
+      chapter = normalizeChapter(override, ch, true, lang, 'en');
     } else if (volumeCh) {
-      chapter = normalizeChapter(volumeCh, ch, true);
+      chapter = normalizeChapter(volumeCh, ch, true, lang, 'en');
     } else {
-      chapter = normalizeChapter(EndlessChronicles.generateChapter(ch), ch, false);
+      chapter = normalizeChapter(EndlessChronicles.generateChapter(ch, lang), ch, false, lang, lang);
     }
 
-    normalizedCache.set(ch, chapter);
+    normalizedCache.set(cacheKey, chapter);
     return chapter;
   }
 

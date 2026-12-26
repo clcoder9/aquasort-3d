@@ -3,6 +3,8 @@
 import confetti from 'canvas-confetti';
 import { LevelGenerator, PALETTES } from '../game/LevelGenerator.js';
 import { StoryManager } from '../story/StoryManager.js';
+import { i18n } from '../i18n/I18nManager.js';
+import { FLAG_SVGS } from '../i18n/flags.js';
 
 const ROMAN_NUMERALS = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
 
@@ -66,11 +68,14 @@ export class UIManager {
     this.toastTimer = null;
     this.comboTimer = null;
     this.blitzSecondsLeft = null;
+    this.lastVictoryPayload = null;
+    this.giveUpHasCustomMessage = false;
 
     this.initElements();
     this.attachEventListeners();
     this.elBtnSound.textContent = this.sound.isMuted ? '🔇' : '🔊';
-    this.updateHUD();
+    this.applyLanguage();
+    i18n.onChange(() => this.applyLanguage());
   }
 
   initElements() {
@@ -88,6 +93,21 @@ export class UIManager {
     this.elJournalUnreadDot = document.getElementById('journal-unread-dot');
     this.elBtnSettings = document.getElementById('btn-settings');
     this.elComboBadge = document.getElementById('combo-badge');
+
+    // Language selector elements
+    this.elLangSwitcher = document.getElementById('lang-switcher');
+    this.elBtnLang = document.getElementById('btn-lang');
+    this.elBtnLangFlag = document.getElementById('btn-lang-flag');
+    this.elLangMenu = document.getElementById('lang-menu');
+    this.elLangOptions = document.querySelectorAll('.lang-option');
+    this.elLangSegBtns = document.querySelectorAll('.lang-seg-btn');
+
+    document.querySelectorAll('[data-flag="en"]').forEach((el) => {
+      el.innerHTML = FLAG_SVGS.en;
+    });
+    document.querySelectorAll('[data-flag="th"]').forEach((el) => {
+      el.innerHTML = FLAG_SVGS.th;
+    });
 
     this.modalVictory = document.getElementById('modal-victory');
     this.modalLevels = document.getElementById('modal-levels');
@@ -163,6 +183,51 @@ export class UIManager {
         this.openSettings();
       });
     }
+
+    if (this.elBtnLang && this.elLangMenu) {
+      this.elBtnLang.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.sound.playUIClick();
+        const willOpen = this.elLangMenu.hidden;
+        this.setLangMenuOpen(willOpen);
+        if (willOpen) {
+          const activeOpt = this.elLangMenu.querySelector('.lang-option[aria-checked="true"]') || this.elLangMenu.querySelector('.lang-option');
+          if (activeOpt) activeOpt.focus();
+        }
+      });
+
+      document.addEventListener('pointerdown', (e) => {
+        if (!this.elLangMenu.hidden && this.elLangSwitcher && !this.elLangSwitcher.contains(e.target)) {
+          this.setLangMenuOpen(false);
+        }
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !this.elLangMenu.hidden) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.setLangMenuOpen(false);
+          this.elBtnLang.focus();
+        }
+      });
+    }
+
+    const handleLangPick = (code) => {
+      if (!code) return;
+      i18n.setLanguage(code, { persist: true });
+      this.setLangMenuOpen(false);
+      this.sound.playUIClick();
+      this.haptic.tap();
+      this.showToast(i18n.t('lang.switchedToast'), 1500);
+    };
+
+    this.elLangOptions.forEach((btn) => {
+      btn.addEventListener('click', () => handleLangPick(btn.getAttribute('data-lang')));
+    });
+
+    this.elLangSegBtns.forEach((btn) => {
+      btn.addEventListener('click', () => handleLangPick(btn.getAttribute('data-lang')));
+    });
 
     this.elBtnSound.addEventListener('click', () => {
       const active = this.sound.toggleSound();
@@ -358,7 +423,63 @@ export class UIManager {
     }
   }
 
+  setLangMenuOpen(isOpen) {
+    if (!this.elLangMenu || !this.elBtnLang) return;
+    this.elLangMenu.hidden = !isOpen;
+    this.elBtnLang.setAttribute('aria-expanded', String(Boolean(isOpen)));
+  }
+
+  isLangMenuOpen() {
+    return Boolean(this.elLangMenu && !this.elLangMenu.hidden);
+  }
+
+  syncLanguageControls() {
+    const lang = i18n.getLanguage();
+    if (this.elBtnLangFlag) {
+      this.elBtnLangFlag.innerHTML = FLAG_SVGS[lang] || FLAG_SVGS.en;
+    }
+    this.elLangOptions.forEach((btn) => {
+      btn.setAttribute('aria-checked', String(btn.getAttribute('data-lang') === lang));
+    });
+    this.elLangSegBtns.forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(btn.getAttribute('data-lang') === lang));
+    });
+  }
+
+  applyLanguage() {
+    i18n.applyToDOM();
+    this.syncLanguageControls();
+    this.updateHUD();
+
+    if (this.modalLevels && this.modalLevels.open) {
+      this.renderLevelGrid();
+    }
+    if (this.modalShop && this.modalShop.open) {
+      this.renderShop();
+    }
+    if (this.modalDaily && this.modalDaily.open) {
+      this.renderDailyModal();
+    }
+    if (this.modalJournal && this.modalJournal.open) {
+      this.renderJournal();
+    }
+    if (this.modalSettings && this.modalSettings.open) {
+      this.renderSettingsSummary();
+    }
+    if (this.modalGiveUp && this.modalGiveUp.open && !this.giveUpHasCustomMessage && this.elGiveUpMessage) {
+      this.elGiveUpMessage.textContent = i18n.t('giveup.defaultMsg');
+    }
+    if (this.modalVictory && this.modalVictory.open && this.lastVictoryPayload) {
+      if (this.lastVictoryPayload.type === 'blitz') {
+        this.renderBlitzSummaryContent(this.lastVictoryPayload.score, this.lastVictoryPayload.bestScore);
+      } else {
+        this.renderVictoryContent(this.lastVictoryPayload.starsEarned);
+      }
+    }
+  }
+
   openModal(modal) {
+    this.setLangMenuOpen(false);
     if (modal === this.modalGiveUp && this.elBtnGiveUpSkip) {
       this.elBtnGiveUpSkip.style.display = this.state.gameMode === 'campaign' ? '' : 'none';
     }
@@ -366,9 +487,9 @@ export class UIManager {
   }
 
   openGiveUpModal(customMessage) {
+    this.giveUpHasCustomMessage = Boolean(customMessage);
     if (this.elGiveUpMessage) {
-      this.elGiveUpMessage.textContent = customMessage
-        || 'Every level is 100% mathematically solvable, but sometimes a fresh perspective helps!';
+      this.elGiveUpMessage.textContent = customMessage || i18n.t('giveup.defaultMsg');
     }
     this.openModal(this.modalGiveUp);
   }
@@ -411,9 +532,9 @@ export class UIManager {
 
   showCombo(comboCount) {
     if (!this.elComboBadge || comboCount < 2) return;
-    let label = `🔥 Combo ×${comboCount}!`;
-    if (comboCount >= 5) label = `⚡ On Fire ×${comboCount}!`;
-    else if (comboCount >= 3) label = `✨ Flow ×${comboCount}!`;
+    let label = i18n.t('combo.combo', { count: comboCount });
+    if (comboCount >= 5) label = i18n.t('combo.onFire', { count: comboCount });
+    else if (comboCount >= 3) label = i18n.t('combo.flow', { count: comboCount });
     this.elComboBadge.textContent = label;
     this.elComboBadge.classList.remove('show');
     void this.elComboBadge.offsetWidth;
@@ -439,35 +560,35 @@ export class UIManager {
       const secs = Math.max(0, Math.ceil(this.blitzSecondsLeft ?? 0));
       const mm = Math.floor(secs / 60);
       const ss = String(secs % 60).padStart(2, '0');
-      this.elLevelTitle.textContent = `⚡ Blitz • Solved: ${this.state.blitzScore}`;
-      this.elLevelSub.textContent = `Time: ${mm}:${ss} • Best: ${this.state.blitzBestScore}`;
+      this.elLevelTitle.textContent = i18n.t('hud.blitzTitle', { score: this.state.blitzScore });
+      this.elLevelSub.textContent = i18n.t('hud.blitzSub', { time: `${mm}:${ss}`, best: this.state.blitzBestScore });
       if (secs <= 15) this.elLevelSub.classList.add('blitz-urgent');
     } else if (this.state.gameMode === 'tall') {
-      this.elLevelTitle.textContent = `🧪 Tall Carafes #${this.state.challengeStage + 1}`;
-      this.elLevelSub.textContent = `5-Layer • Moves: ${this.state.movesCount}/${this.state.parMoves} • ${starGauge}`;
+      this.elLevelTitle.textContent = i18n.t('hud.tallTitle', { stage: this.state.challengeStage + 1 });
+      this.elLevelSub.textContent = i18n.t('hud.tallSub', { moves: this.state.movesCount, par: this.state.parMoves, stars: starGauge });
     } else if (this.state.gameMode === 'locked') {
-      this.elLevelTitle.textContent = `🔒 Locked #${this.state.challengeStage + 1}`;
-      const lockStatus = this.state.lockedBottles.size > 0 ? 'Locked' : 'Unlocked';
-      this.elLevelSub.textContent = `${lockStatus} • Moves: ${this.state.movesCount}/${this.state.parMoves} • ${starGauge}`;
+      this.elLevelTitle.textContent = i18n.t('hud.lockedTitle', { stage: this.state.challengeStage + 1 });
+      const lockStatus = this.state.lockedBottles.size > 0 ? i18n.t('hud.lockedStatus') : i18n.t('hud.unlockedStatus');
+      this.elLevelSub.textContent = i18n.t('hud.lockedSub', { status: lockStatus, moves: this.state.movesCount, par: this.state.parMoves, stars: starGauge });
     } else if (this.state.gameMode === 'colortarget') {
-      this.elLevelTitle.textContent = `🎯 Color Target #${this.state.challengeStage + 1}`;
-      this.elLevelSub.textContent = `Moves: ${this.state.movesCount}/${this.state.parMoves} • ${starGauge}`;
+      this.elLevelTitle.textContent = i18n.t('hud.colorTargetTitle', { stage: this.state.challengeStage + 1 });
+      this.elLevelSub.textContent = i18n.t('hud.movesSub', { moves: this.state.movesCount, par: this.state.parMoves, stars: starGauge });
     } else if (this.state.isDailyMode) {
-      this.elLevelTitle.textContent = `Daily Challenge`;
+      this.elLevelTitle.textContent = i18n.t('hud.dailyTitle');
       const tags = [];
       if (this.state.bottleCapacity === 5) tags.push('5L');
       if (this.state.lockedBottles.size > 0) tags.push('🔒');
       if (this.state.bottleColorTargets && this.state.bottleColorTargets.size > 0) tags.push('🎯');
       const prefix = tags.length > 0 ? `${tags.join(' ')} • ` : '';
-      this.elLevelSub.textContent = `${prefix}Moves: ${this.state.movesCount}/${this.state.parMoves} • ${starGauge}`;
+      this.elLevelSub.textContent = `${prefix}${i18n.t('hud.movesSub', { moves: this.state.movesCount, par: this.state.parMoves, stars: starGauge })}`;
     } else {
       const tags = [];
       if (this.state.bottleCapacity === 5) tags.push('5L');
       if (this.state.lockedBottles.size > 0) tags.push('🔒');
       if (this.state.bottleColorTargets && this.state.bottleColorTargets.size > 0) tags.push('🎯');
       const prefix = tags.length > 0 ? `${tags.join(' ')} • ` : '';
-      this.elLevelTitle.textContent = `Level ${this.state.currentLevel}`;
-      this.elLevelSub.textContent = `${prefix}Moves: ${this.state.movesCount}/${this.state.parMoves} • ${starGauge}`;
+      this.elLevelTitle.textContent = i18n.t('hud.levelTitle', { level: this.state.currentLevel });
+      this.elLevelSub.textContent = `${prefix}${i18n.t('hud.movesSub', { moves: this.state.movesCount, par: this.state.parMoves, stars: starGauge })}`;
     }
 
     this.elStarsCount.textContent = this.state.totalStars;
@@ -484,7 +605,7 @@ export class UIManager {
     }
 
     const remainingBottles = this.state.maxExtraBottles - this.state.extraBottlesUsed;
-    this.elExtraBottleTag.textContent = `${remainingBottles} Left`;
+    this.elExtraBottleTag.textContent = i18n.t('hud.leftTag', { count: remainingBottles });
     if (remainingBottles <= 0 || this.state.isPouring) {
       this.elBtnExtraBottle.classList.add('disabled');
     } else {
@@ -502,7 +623,12 @@ export class UIManager {
     }).join('');
 
     const bgUrl = escapeHtml(chapter.backgroundImage);
-    const volLabel = chapter.volumeNumber ? `Vol. ${toRoman(chapter.volumeNumber)} • Ch. ${chapter.chapterNumber}` : `Chapter ${chapter.chapterNumber}`;
+    const volLabel = chapter.volumeNumber
+      ? i18n.t('journal.volChPill', { vol: toRoman(chapter.volumeNumber), ch: chapter.chapterNumber })
+      : i18n.t('journal.chapterPill', { ch: chapter.chapterNumber });
+    const titleLangAttr = (chapter.contentLang && chapter.contentLang !== i18n.getLanguage())
+      ? ` lang="${escapeHtml(chapter.contentLang)}"`
+      : '';
     return `
       <div class="story-postcard ${isLarge ? 'large' : ''}" style="background-image: url('${bgUrl}')">
         <div class="postcard-slices">${slices}</div>
@@ -511,7 +637,7 @@ export class UIManager {
             <span class="postcard-pill">${volLabel}</span>
             <span class="postcard-pill">${completedCount}/${StoryManager.CHAPTER_SIZE}</span>
           </div>
-          <div class="postcard-title">${escapeHtml(chapter.title)}</div>
+          <div class="postcard-title"${titleLangAttr}>${escapeHtml(chapter.title)}</div>
         </div>
       </div>
     `;
@@ -530,33 +656,38 @@ export class UIManager {
     const { chapter, entry, step, isChapterFinale, nextLevelNum, nextChapterPreview } = info;
     const completedSet = this.state.getCompletedLevelsSet();
     const progress = StoryManager.getChapterProgress(chapter.chapterNumber, completedSet);
+    const storyLangAttr = (chapter.contentLang && chapter.contentLang !== i18n.getLanguage())
+      ? ` lang="${escapeHtml(chapter.contentLang)}"`
+      : '';
 
     const keepsakeHtml = isChapterFinale
       ? `
         <div class="keepsake-earned-banner">
           <span class="keepsake-earned-icon">${escapeHtml(chapter.keepsake.icon)}</span>
           <div>
-            <div class="keepsake-earned-title">Keepsake Earned: ${escapeHtml(chapter.keepsake.name)}</div>
-            <div class="keepsake-earned-desc">${escapeHtml(chapter.keepsake.description)}</div>
+            <div class="keepsake-earned-title">${escapeHtml(i18n.t('journal.keepsakeEarned', { name: chapter.keepsake.name }))}</div>
+            <div class="keepsake-earned-desc"${storyLangAttr}>${escapeHtml(chapter.keepsake.description)}</div>
           </div>
         </div>
       `
       : '';
 
     const teaserLabel = isChapterFinale && nextChapterPreview
-      ? `Up Next — Chapter ${nextChapterPreview.chapterNumber}: ${escapeHtml(nextChapterPreview.title)}`
-      : (nextLevelNum ? `Next (Level ${nextLevelNum}): ${escapeHtml(entry.nextTeaser)}` : escapeHtml(entry.nextTeaser));
+      ? escapeHtml(i18n.t('journal.upNextChapter', { ch: nextChapterPreview.chapterNumber, title: nextChapterPreview.title }))
+      : (nextLevelNum
+        ? escapeHtml(i18n.t('journal.nextLevelTeaser', { level: nextLevelNum, teaser: entry.nextTeaser }))
+        : escapeHtml(entry.nextTeaser));
 
     this.elVictoryStoryCard.innerHTML = `
       ${this.buildPostcardHtml(chapter, progress.completedSteps, step, false)}
       <div class="victory-story-content">
         <div class="story-elixir-row">
-          <span class="story-elixir-badge">🧪 Brewed: ${escapeHtml(entry.elixir)}</span>
-          <button id="btn-victory-read-journal" type="button" class="story-link-btn">📖 Read Journal</button>
+          <span class="story-elixir-badge"${storyLangAttr}>${escapeHtml(i18n.t('journal.brewed', { name: entry.elixir }))}</span>
+          <button id="btn-victory-read-journal" type="button" class="story-link-btn">${escapeHtml(i18n.t('journal.readJournal'))}</button>
         </div>
-        <p class="story-entry-text">${escapeHtml(entry.entry)}</p>
+        <p class="story-entry-text"${storyLangAttr}>${escapeHtml(entry.entry)}</p>
         ${keepsakeHtml}
-        <div class="story-teaser-box">✨ ${teaserLabel}</div>
+        <div class="story-teaser-box"${storyLangAttr}>✨ ${teaserLabel}</div>
       </div>
     `;
     this.elVictoryStoryCard.hidden = false;
@@ -581,50 +712,37 @@ export class UIManager {
 
     const nextLvl = Math.min(1000, this.state.currentLevel + 1);
     const cfg = LevelGenerator.getLevelConfig(nextLvl);
-    const tags = [`${cfg.colorCount} Colors`, `${cfg.totalBottles} Bottles`];
+    const tags = [
+      i18n.t('victory.colorsCount', { count: cfg.colorCount }),
+      i18n.t('victory.bottlesCount', { count: cfg.totalBottles })
+    ];
     const specialTags = [];
-    if (cfg.capacity === 5) specialTags.push('🧪 5-Layer Tall');
-    if (cfg.lockedCount > 0) specialTags.push('🔒 Locked Bottle');
-    if (cfg.colorTargetCount > 0) specialTags.push('🎯 Color Target');
-    if (cfg.mysteryMax > 0) specialTags.push('❓ Mystery Layers');
+    if (cfg.capacity === 5) specialTags.push(i18n.t('victory.tagTall'));
+    if (cfg.lockedCount > 0) specialTags.push(i18n.t('victory.tagLocked'));
+    if (cfg.colorTargetCount > 0) specialTags.push(i18n.t('victory.tagColorTarget'));
+    if (cfg.mysteryMax > 0) specialTags.push(i18n.t('victory.tagMystery'));
 
     this.elVictoryNextPreview.innerHTML = `
-      <div class="next-preview-title">Up Next: Level ${nextLvl}</div>
+      <div class="next-preview-title">${escapeHtml(i18n.t('victory.upNext', { level: nextLvl }))}</div>
       <div class="next-preview-tags">
-        ${tags.map((t) => `<span class="preview-tag">${t}</span>`).join('')}
-        ${specialTags.map((t) => `<span class="preview-tag special">${t}</span>`).join('')}
+        ${tags.map((t) => `<span class="preview-tag">${escapeHtml(t)}</span>`).join('')}
+        ${specialTags.map((t) => `<span class="preview-tag special">${escapeHtml(t)}</span>`).join('')}
       </div>
     `;
     this.elVictoryNextPreview.classList.add('visible');
   }
 
-  showVictory(starsEarned) {
-    this.sound.playVictory(starsEarned);
-    this.haptic.victory();
-    this.setQuickFinishVisible(false);
-    this.setDeadlockState(false);
-
-    const reducedMotion = typeof window !== 'undefined' && window.matchMedia
-      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      : false;
-    if (!reducedMotion) {
-      confetti({
-        particleCount: 85,
-        spread: 72,
-        origin: { y: 0.6 }
-      });
-    }
-
+  renderVictoryContent(starsEarned) {
     if (this.elVictoryTitle) {
       this.elVictoryTitle.textContent = this.state.gameMode === 'campaign'
-        ? 'Level Completed! 🎉'
+        ? i18n.t('victory.titleCampaign')
         : this.state.gameMode === 'tall'
-          ? 'Tall Carafes Cleared! 🧪'
+          ? i18n.t('victory.titleTall')
           : this.state.gameMode === 'locked'
-            ? 'Lock Cracked & Cleared! 🔓'
+            ? i18n.t('victory.titleLocked')
             : this.state.gameMode === 'colortarget'
-              ? 'Target Matched & Cleared! 🎯'
-              : 'Daily Challenge Complete! 🎉';
+              ? i18n.t('victory.titleColorTarget')
+              : i18n.t('victory.titleDaily');
     }
 
     if (this.elVictoryBestBadge) {
@@ -642,44 +760,67 @@ export class UIManager {
     this.elVictoryStars.innerHTML = starsHtml;
 
     const penaltyNote = this.state.extraBottlesUsed > 0
-      ? ` (${this.state.extraBottlesUsed} helper bottle${this.state.extraBottlesUsed > 1 ? 's' : ''} used)`
+      ? i18n.t(
+        this.state.extraBottlesUsed > 1 ? 'victory.helperBottlePlural' : 'victory.helperBottleSingular',
+        { count: this.state.extraBottlesUsed }
+      )
       : '';
     const bonusNote = (this.state.isDailyMode && this.state.lastDailyBonusEarned)
-      ? ' • +3 Daily Bonus Stars!'
+      ? i18n.t('victory.dailyBonus')
       : '';
-    this.elVictoryStats.textContent = `Completed in ${this.state.movesCount} moves (Par: ${this.state.parMoves})${penaltyNote}${bonusNote}`;
+    this.elVictoryStats.textContent = i18n.t('victory.statsBase', {
+      moves: this.state.movesCount,
+      par: this.state.parMoves,
+      penalty: penaltyNote,
+      bonus: bonusNote
+    });
 
     this.renderVictoryStoryCard();
     this.renderNextLevelPreview();
 
     if (this.elBtnNextLevel) {
       if (this.state.gameMode === 'daily') {
-        this.elBtnNextLevel.textContent = `Back to Level ${this.state.currentLevel}`;
+        this.elBtnNextLevel.textContent = i18n.t('victory.backToLevel', { level: this.state.currentLevel });
       } else if (this.state.gameMode === 'tall') {
-        this.elBtnNextLevel.textContent = 'Next Tall Puzzle ➔';
+        this.elBtnNextLevel.textContent = i18n.t('victory.nextTall');
       } else if (this.state.gameMode === 'locked') {
-        this.elBtnNextLevel.textContent = 'Next Locked Puzzle ➔';
+        this.elBtnNextLevel.textContent = i18n.t('victory.nextLocked');
       } else if (this.state.gameMode === 'colortarget') {
-        this.elBtnNextLevel.textContent = 'Next Target Puzzle ➔';
+        this.elBtnNextLevel.textContent = i18n.t('victory.nextTarget');
       } else {
-        this.elBtnNextLevel.textContent = 'Next Level ➔';
+        this.elBtnNextLevel.textContent = i18n.t('victory.nextLevel');
       }
     }
     if (this.elBtnReplayLevel) {
-      this.elBtnReplayLevel.textContent = 'Replay';
+      this.elBtnReplayLevel.textContent = i18n.t('victory.replay');
+    }
+  }
+
+  showVictory(starsEarned) {
+    this.lastVictoryPayload = { type: 'victory', starsEarned };
+    this.sound.playVictory(starsEarned);
+    this.haptic.victory();
+    this.setQuickFinishVisible(false);
+    this.setDeadlockState(false);
+
+    const reducedMotion = typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false;
+    if (!reducedMotion) {
+      confetti({
+        particleCount: 85,
+        spread: 72,
+        origin: { y: 0.6 }
+      });
     }
 
+    this.renderVictoryContent(starsEarned);
     this.openModal(this.modalVictory);
     this.updateHUD();
   }
 
-  showBlitzSummary(score, bestScore) {
-    const blitzStars = score >= 5 ? 3 : score >= 2 ? 2 : 1;
-    this.sound.playVictory(blitzStars);
-    this.haptic.victory();
-    this.setQuickFinishVisible(false);
-    this.setDeadlockState(false);
-    if (this.elVictoryTitle) this.elVictoryTitle.textContent = '⚡ Time Up!';
+  renderBlitzSummaryContent(score, bestScore) {
+    if (this.elVictoryTitle) this.elVictoryTitle.textContent = i18n.t('victory.titleBlitz');
     if (this.elVictoryBestBadge) this.elVictoryBestBadge.hidden = true;
     const stars = score >= 5 ? 3 : score >= 2 ? 2 : score >= 1 ? 1 : 0;
     let starsHtml = '';
@@ -689,14 +830,27 @@ export class UIManager {
         : `<span class="star-empty">★</span>`;
     }
     this.elVictoryStars.innerHTML = starsHtml;
-    this.elVictoryStats.textContent = `Solved ${score} board${score === 1 ? '' : 's'}! Best: ${bestScore}`;
+    this.elVictoryStats.textContent = i18n.t(
+      score === 1 ? 'victory.blitzStatsSingular' : 'victory.blitzStatsPlural',
+      { score, best: bestScore }
+    );
     if (this.elVictoryStoryCard) {
       this.elVictoryStoryCard.hidden = true;
       this.elVictoryStoryCard.innerHTML = '';
     }
     if (this.elVictoryNextPreview) this.elVictoryNextPreview.classList.remove('visible');
-    if (this.elBtnNextLevel) this.elBtnNextLevel.textContent = `Back to Level ${this.state.currentLevel}`;
-    if (this.elBtnReplayLevel) this.elBtnReplayLevel.textContent = 'Play Blitz Again';
+    if (this.elBtnNextLevel) this.elBtnNextLevel.textContent = i18n.t('victory.backToLevel', { level: this.state.currentLevel });
+    if (this.elBtnReplayLevel) this.elBtnReplayLevel.textContent = i18n.t('victory.playBlitzAgain');
+  }
+
+  showBlitzSummary(score, bestScore) {
+    this.lastVictoryPayload = { type: 'blitz', score, bestScore };
+    const blitzStars = score >= 5 ? 3 : score >= 2 ? 2 : 1;
+    this.sound.playVictory(blitzStars);
+    this.haptic.victory();
+    this.setQuickFinishVisible(false);
+    this.setDeadlockState(false);
+    this.renderBlitzSummaryContent(score, bestScore);
     this.openModal(this.modalVictory);
     this.updateHUD();
   }
@@ -710,7 +864,7 @@ export class UIManager {
   renderLevelGrid() {
     const start = this.levelSelectPage * this.levelsPerPage + 1;
     const end = Math.min(1000, start + this.levelsPerPage - 1);
-    this.elPaginationLabel.textContent = `Levels ${start} - ${end}`;
+    this.elPaginationLabel.textContent = i18n.t('levels.rangeLabel', { start, end });
 
     this.elLevelGrid.innerHTML = '';
     for (let lvl = start; lvl <= end; lvl++) {
@@ -735,7 +889,7 @@ export class UIManager {
 
       const bestMoves = this.state.levelMoves[lvl];
       const movesHtml = (!isLocked && bestMoves !== undefined)
-        ? `<span class="level-moves-mini">${bestMoves}m</span>`
+        ? `<span class="level-moves-mini">${escapeHtml(i18n.t('levels.movesMini', { n: bestMoves }))}</span>`
         : '';
 
       btn.innerHTML = `
@@ -763,16 +917,14 @@ export class UIManager {
 
   renderShop() {
     const skins = [
-      { id: 'classic', name: 'Classic Vial', req: 0, desc: 'Precision chemistry tube' },
-      { id: 'flask', name: 'Erlenmeyer Flask', req: 15, desc: 'Conical alchemical glass' },
-      { id: 'potion', name: 'Potion Orb', req: 45, desc: 'Spherical mystic bottle' },
-      { id: 'decanter', name: 'Crystal Decanter', req: 90, desc: 'Faceted geometric luxury' },
+      { id: 'classic', req: 0 },
+      { id: 'flask', req: 15 },
+      { id: 'potion', req: 45 },
+      { id: 'decanter', req: 90 },
       {
         id: 'chalice',
-        name: 'Royal Chalice',
         req: 120,
-        desc: 'Sculpted goblet • Blitz reward',
-        reqLabel: '⚡ Blitz 3 or ⭐ 120',
+        reqLabel: i18n.t('shop.skins.chalice.reqLabel'),
         pct: Math.min(100, Math.round(Math.max(this.state.blitzBestScore / 3, this.state.totalStars / 120) * 100))
       }
     ];
@@ -785,6 +937,8 @@ export class UIManager {
         ? skin.pct
         : (skin.req > 0 ? Math.min(100, Math.round((this.state.totalStars / skin.req) * 100)) : 100);
       const lockText = skin.reqLabel || `⭐ ${this.state.totalStars} / ${skin.req}`;
+      const skinName = i18n.t(`shop.skins.${skin.id}.name`);
+      const skinDesc = i18n.t(`shop.skins.${skin.id}.desc`);
 
       const card = document.createElement('button');
       card.type = 'button';
@@ -793,8 +947,8 @@ export class UIManager {
       card.className = `unlock-card ${isSelected ? 'selected' : ''} ${!isUnlocked ? 'locked' : ''}`;
       card.innerHTML = `
         <div class="shop-svg-preview">${SKIN_SVGS[skin.id] || ''}</div>
-        <div class="unlock-title">${skin.name}</div>
-        <div class="unlock-desc">${isUnlocked ? (isSelected ? '✓ Equipped' : skin.desc) : lockText}</div>
+        <div class="unlock-title">${escapeHtml(skinName)}</div>
+        <div class="unlock-desc">${escapeHtml(isUnlocked ? (isSelected ? i18n.t('shop.equipped') : skinDesc) : lockText)}</div>
         ${!isUnlocked ? `<div class="unlock-progress-wrap"><div class="unlock-progress-bar" style="width:${pct}%"></div></div>` : ''}
       `;
 
@@ -812,15 +966,13 @@ export class UIManager {
     });
 
     const themes = [
-      { id: 'vibrant', name: 'Vibrant Jewels', req: 0, desc: 'Brilliant sapphire & ruby' },
-      { id: 'apothecary', name: 'Vintage Apothecary', req: 25, desc: 'Rich earthy & botanical elixirs' },
-      { id: 'pastel', name: 'Pastel Dreams', req: 60, desc: 'Soft creamy macaron tones' },
+      { id: 'vibrant', req: 0 },
+      { id: 'apothecary', req: 25 },
+      { id: 'pastel', req: 60 },
       {
         id: 'oceanic',
-        name: 'Abyssal Reef',
         req: 95,
-        desc: 'Bioluminescent ocean • Streak reward',
-        reqLabel: '🔥 3-Day Streak or ⭐ 95',
+        reqLabel: i18n.t('shop.themes.oceanic.reqLabel'),
         pct: Math.min(100, Math.round(Math.max(this.state.dailyStreak / 3, this.state.totalStars / 95) * 100))
       }
     ];
@@ -833,8 +985,10 @@ export class UIManager {
         ? th.pct
         : (th.req > 0 ? Math.min(100, Math.round((this.state.totalStars / th.req) * 100)) : 100);
       const lockText = th.reqLabel || `⭐ ${this.state.totalStars} / ${th.req}`;
+      const themeName = i18n.t(`shop.themes.${th.id}.name`);
+      const themeDesc = i18n.t(`shop.themes.${th.id}.desc`);
       const swatches = (PALETTES[th.id] || []).slice(0, 6)
-        .map((c) => `<span class="theme-swatch" style="background:${c.hex}" title="${c.name}"></span>`)
+        .map((c) => `<span class="theme-swatch" style="background:${c.hex}" title="${escapeHtml(i18n.colorName(c.name))}"></span>`)
         .join('');
 
       const card = document.createElement('button');
@@ -844,8 +998,8 @@ export class UIManager {
       card.className = `unlock-card ${isSelected ? 'selected' : ''} ${!isUnlocked ? 'locked' : ''}`;
       card.innerHTML = `
         <div class="theme-swatches">${swatches}</div>
-        <div class="unlock-title">${th.name}</div>
-        <div class="unlock-desc">${isUnlocked ? (isSelected ? '✓ Equipped' : th.desc) : lockText}</div>
+        <div class="unlock-title">${escapeHtml(themeName)}</div>
+        <div class="unlock-desc">${escapeHtml(isUnlocked ? (isSelected ? i18n.t('shop.equipped') : themeDesc) : lockText)}</div>
         ${!isUnlocked ? `<div class="unlock-progress-wrap"><div class="unlock-progress-bar" style="width:${pct}%"></div></div>` : ''}
       `;
 
@@ -863,11 +1017,14 @@ export class UIManager {
     });
   }
 
-  openDailyModal() {
+  renderDailyModal() {
     const today = new Date();
-    const dateStr = today.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    const dateStr = today.toLocaleDateString(i18n.getLocale(), { month: 'short', day: 'numeric', year: 'numeric' });
     this.elDailyDate.textContent = dateStr;
-    this.elDailyStreak.textContent = `🔥 ${this.state.dailyStreak} Day${this.state.dailyStreak === 1 ? '' : 's'}`;
+    this.elDailyStreak.textContent = i18n.t(
+      this.state.dailyStreak === 1 ? 'daily.streakSingular' : 'daily.streakPlural',
+      { count: this.state.dailyStreak }
+    );
     if (this.elDailyStreakPips) {
       const filled = Math.min(7, this.state.dailyStreak);
       this.elDailyStreakPips.innerHTML = Array.from({ length: 7 }, (_, i) =>
@@ -875,7 +1032,7 @@ export class UIManager {
       ).join('');
     }
     if (this.elBlitzBest) {
-      this.elBlitzBest.textContent = `Best: ${this.state.blitzBestScore} Solved`;
+      this.elBlitzBest.textContent = i18n.t('daily.blitzBest', { count: this.state.blitzBestScore });
     }
     const dateKey = this.state.getTodayDateKey
       ? this.state.getTodayDateKey()
@@ -885,9 +1042,13 @@ export class UIManager {
       : (this.state.lastDailyDate === dateKey);
     if (this.elBtnStartDaily) {
       this.elBtnStartDaily.textContent = completedToday
-        ? '✓ Completed Today — Replay Challenge'
-        : "📅 Play Today's Challenge";
+        ? i18n.t('daily.completedToday')
+        : i18n.t('daily.playToday');
     }
+  }
+
+  openDailyModal() {
+    this.renderDailyModal();
     this.openModal(this.modalDaily);
   }
 
@@ -929,12 +1090,12 @@ export class UIManager {
     }
     if (keepsakes.length === 0) {
       this.elJournalKeepsakes.innerHTML =
-        '<div class="keepsake-empty">Complete Chapter 1 (Level 10) to collect your first Keepsake!</div>';
+        `<div class="keepsake-empty">${escapeHtml(i18n.t('journal.keepsakeEmpty'))}</div>`;
     } else {
       this.elJournalKeepsakes.innerHTML = keepsakes
         .map(
           (k) => `
-            <span class="keepsake-chip" title="Ch. ${k.chapterNumber}: ${escapeHtml(k.keepsake.description)}">
+            <span class="keepsake-chip" title="${escapeHtml(i18n.t('journal.chPillProgress', { ch: k.chapterNumber, done: StoryManager.CHAPTER_SIZE, total: StoryManager.CHAPTER_SIZE }))}: ${escapeHtml(k.keepsake.description)}">
               <span>${escapeHtml(k.keepsake.icon)}</span>
               <span>${escapeHtml(k.keepsake.name)}</span>
             </span>
@@ -964,8 +1125,8 @@ export class UIManager {
         vPill.title = StoryManager.getVolumeTitle(v);
         vPill.className = `volume-pill ${isActiveVol ? 'active' : ''} ${isVolComplete ? 'complete' : ''}`;
         vPill.textContent = isVolComplete
-          ? `★ Vol. ${toRoman(v)}`
-          : `Vol. ${toRoman(v)} (${doneInVol}/${StoryManager.VOLUME_SIZE})`;
+          ? i18n.t('journal.volPillComplete', { vol: toRoman(v) })
+          : i18n.t('journal.volPillProgress', { vol: toRoman(v), done: doneInVol, total: StoryManager.VOLUME_SIZE });
 
         vPill.addEventListener('click', () => {
           this.sound.playUIClick();
@@ -995,10 +1156,10 @@ export class UIManager {
       pill.setAttribute('aria-selected', String(isActive));
       pill.className = `chapter-pill ${isActive ? 'active' : ''} ${progress.isComplete ? 'complete' : ''} ${isLockedPreview ? 'locked' : ''}`;
       pill.textContent = isLockedPreview
-        ? `🔒 Ch. ${ch}`
+        ? i18n.t('journal.chPillLocked', { ch })
         : progress.isComplete
-          ? `★ Ch. ${ch}`
-          : `Ch. ${ch} (${progress.completedCount}/${progress.totalSteps})`;
+          ? i18n.t('journal.chPillComplete', { ch })
+          : i18n.t('journal.chPillProgress', { ch, done: progress.completedCount, total: progress.totalSteps });
 
       pill.addEventListener('click', () => {
         this.sound.playUIClick();
@@ -1012,12 +1173,15 @@ export class UIManager {
     const chapter = StoryManager.getChapter(this.selectedJournalChapter);
     const progress = StoryManager.getChapterProgress(this.selectedJournalChapter, completedSet);
     const { start } = StoryManager.getLevelRangeForChapter(this.selectedJournalChapter);
+    const storyLangAttr = (chapter.contentLang && chapter.contentLang !== i18n.getLanguage())
+      ? ` lang="${escapeHtml(chapter.contentLang)}"`
+      : '';
 
     const keepsakeStatusHtml = progress.isComplete
       ? `
         <div class="showcase-keepsake-row earned">
           <span style="font-size:1.3rem;">${escapeHtml(chapter.keepsake.icon)}</span>
-          <div>
+          <div${storyLangAttr}>
             <strong>${escapeHtml(chapter.keepsake.name)}</strong> — ${escapeHtml(chapter.keepsake.description)}
           </div>
         </div>
@@ -1026,7 +1190,7 @@ export class UIManager {
         <div class="showcase-keepsake-row">
           <span style="font-size:1.2rem; opacity:0.65;">🔒</span>
           <div>
-            <strong>Keepsake: ${escapeHtml(chapter.keepsake.name)}</strong> — Complete all ${progress.totalSteps} levels of Chapter ${chapter.chapterNumber} to claim.
+            <strong>${escapeHtml(i18n.t('journal.keepsakeLocked', { name: chapter.keepsake.name }))}</strong> — ${escapeHtml(i18n.t('journal.keepsakeLockedDesc', { total: progress.totalSteps, ch: chapter.chapterNumber }))}
           </div>
         </div>
       `;
@@ -1034,12 +1198,12 @@ export class UIManager {
     this.elJournalShowcase.innerHTML = `
       ${this.buildPostcardHtml(chapter, progress.completedSteps, null, true)}
       <div class="showcase-volume">${escapeHtml(chapter.volumeTitle)}</div>
-      <div class="showcase-location">${escapeHtml(chapter.location)} • Levels ${start}–${start + StoryManager.CHAPTER_SIZE - 1}</div>
-      <p class="showcase-summary">${escapeHtml(chapter.summary)}</p>
+      <div class="showcase-location"${storyLangAttr}>${escapeHtml(i18n.t('journal.levelsRange', { location: chapter.location, start, end: start + StoryManager.CHAPTER_SIZE - 1 }))}</div>
+      <p class="showcase-summary"${storyLangAttr}>${escapeHtml(chapter.summary)}</p>
       ${keepsakeStatusHtml}
     `;
 
-    // 4. Entries List
+    // 5. Entries List
     const highestCompletedInCh = progress.completedSteps.size > 0
       ? Math.max(...progress.completedSteps)
       : 0;
@@ -1051,8 +1215,8 @@ export class UIManager {
         if (!unlocked) {
           return `
             <div class="journal-entry-card locked">
-              <span>🔒 Level ${levelNum}</span>
-              <span>Solve to reveal</span>
+              <span>${escapeHtml(i18n.t('journal.lockedLevel', { level: levelNum }))}</span>
+              <span>${escapeHtml(i18n.t('journal.solveToReveal'))}</span>
             </div>
           `;
         }
@@ -1060,15 +1224,44 @@ export class UIManager {
         return `
           <div class="journal-entry-card">
             <div class="journal-entry-head">
-              <span class="journal-entry-lvl">Level ${levelNum}</span>
-              <span class="journal-entry-elixir">🧪 ${escapeHtml(item.elixir)}</span>
+              <span class="journal-entry-lvl">${escapeHtml(i18n.t('journal.levelLabel', { level: levelNum }))}</span>
+              <span class="journal-entry-elixir"${storyLangAttr}>🧪 ${escapeHtml(item.elixir)}</span>
             </div>
-            <p class="journal-entry-body">${escapeHtml(item.entry)}</p>
-            ${showTeaser ? `<div class="journal-entry-teaser">✨ ${escapeHtml(item.nextTeaser)}</div>` : ''}
+            <p class="journal-entry-body"${storyLangAttr}>${escapeHtml(item.entry)}</p>
+            ${showTeaser ? `<div class="journal-entry-teaser"${storyLangAttr}>✨ ${escapeHtml(item.nextTeaser)}</div>` : ''}
           </div>
         `;
       })
       .join('');
+  }
+
+  renderSettingsSummary() {
+    if (!this.elSettingsSummary) return;
+    const completedSet = this.state.getCompletedLevelsSet();
+    const activeCh = StoryManager.getChapterNumberForLevel(this.state.currentLevel);
+    const highestCh = Math.max(
+      activeCh,
+      StoryManager.getChapterNumberForLevel(this.state.unlockedLevel)
+    );
+    const keepsakesCount = StoryManager.getCollectedKeepsakes(completedSet, highestCh).length;
+    this.elSettingsSummary.innerHTML = `
+      <div class="summary-tile">
+        <div class="summary-value">${escapeHtml(i18n.t('journal.levelLabel', { level: this.state.currentLevel }))}</div>
+        <div class="summary-label">${escapeHtml(i18n.t('settings.currentLevel'))}</div>
+      </div>
+      <div class="summary-tile">
+        <div class="summary-value">${escapeHtml(i18n.t('journal.chapterPill', { ch: activeCh }))}</div>
+        <div class="summary-label">${escapeHtml(i18n.t('settings.storyChapter'))}</div>
+      </div>
+      <div class="summary-tile">
+        <div class="summary-value">⭐ ${this.state.totalStars}</div>
+        <div class="summary-label">${escapeHtml(i18n.t('settings.totalStars'))}</div>
+      </div>
+      <div class="summary-tile">
+        <div class="summary-value">🗝️ ${keepsakesCount}</div>
+        <div class="summary-label">${escapeHtml(i18n.t('settings.keepsakes'))}</div>
+      </div>
+    `;
   }
 
   openSettings() {
@@ -1082,33 +1275,8 @@ export class UIManager {
     if (this.elResetConfirmBox) {
       this.elResetConfirmBox.hidden = true;
     }
-    if (this.elSettingsSummary) {
-      const completedSet = this.state.getCompletedLevelsSet();
-      const activeCh = StoryManager.getChapterNumberForLevel(this.state.currentLevel);
-      const highestCh = Math.max(
-        activeCh,
-        StoryManager.getChapterNumberForLevel(this.state.unlockedLevel)
-      );
-      const keepsakesCount = StoryManager.getCollectedKeepsakes(completedSet, highestCh).length;
-      this.elSettingsSummary.innerHTML = `
-        <div class="summary-tile">
-          <div class="summary-value">Level ${this.state.currentLevel}</div>
-          <div class="summary-label">Current Level</div>
-        </div>
-        <div class="summary-tile">
-          <div class="summary-value">Chapter ${activeCh}</div>
-          <div class="summary-label">Story Chapter</div>
-        </div>
-        <div class="summary-tile">
-          <div class="summary-value">⭐ ${this.state.totalStars}</div>
-          <div class="summary-label">Total Stars</div>
-        </div>
-        <div class="summary-tile">
-          <div class="summary-value">🗝️ ${keepsakesCount}</div>
-          <div class="summary-label">Keepsakes</div>
-        </div>
-      `;
-    }
+    this.syncLanguageControls();
+    this.renderSettingsSummary();
     this.openModal(this.modalSettings);
   }
 }

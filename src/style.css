@@ -1,7 +1,7 @@
 /* Modern Glassmorphic Responsive Styles for AquaSort 3D */
 
 :root {
-  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-sans: 'Plus Jakarta Sans', 'Noto Sans Thai', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --bg-overlay: rgba(15, 23, 42, 0.65);
   --glass-bg: rgba(15, 23, 42, 0.44);
   --glass-bg-hover: rgba(30, 41, 59, 0.62);
@@ -164,10 +164,10 @@ html, body {
   transform: translateX(-50%);
   z-index: 10;
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 16px;
-  max-width: 95vw;
+  align-items: stretch;
+  gap: 8px;
+  padding: 8px 12px;
+  max-width: 96vw;
 }
 
 .action-btn {
@@ -180,7 +180,7 @@ html, body {
   border: 1px solid rgba(255, 255, 255, 0.25);
   border-radius: 16px;
   color: var(--text-main);
-  padding: 8px 14px;
+  padding: 8px 12px;
   min-width: 68px;
   cursor: pointer;
   transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
@@ -209,12 +209,14 @@ html, body {
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.5px;
+  white-space: nowrap;
 }
 
 .action-btn .btn-tag {
   font-size: 0.65rem;
   font-weight: 800;
   color: var(--accent-gold);
+  white-space: nowrap;
 }
 
 /* Native <dialog> Modals & Backdrop */
@@ -1500,8 +1502,8 @@ dialog.journal-dialog {
   transform: scale(0.96);
 }
 
-/* Compact HUD Header on Narrow Phones */
-@media (max-width: 480px) {
+/* Compact HUD Header on Narrow Viewports */
+@media (max-width: 560px) {
   #hud-header {
     padding: 5px 8px;
     gap: 4px;
@@ -1522,7 +1524,7 @@ dialog.journal-dialog {
   }
 
   .stats-pill {
-    padding: 3px 7px;
+    padding: 3px 6px;
     gap: 3px;
     font-size: 0.74rem;
   }
@@ -1541,7 +1543,7 @@ dialog.journal-dialog {
   }
 }
 
-@media (max-width: 380px) {
+@media (max-width: 440px) {
   .hud-btn {
     width: 28px;
     height: 28px;
@@ -1550,5 +1552,185 @@ dialog.journal-dialog {
 
   .stats-pill {
     display: none;
+  }
+}
+
+/* Language Flag Selector & Thai Typography */
+.lang-switcher {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.lang-hud-btn {
+  padding: 0;
+}
+
+.lang-hud-btn:focus-visible,
+.lang-option:focus-visible,
+.lang-seg-btn:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 2px;
+}
+
+.flag-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+  flex-shrink: 0;
+}
+
+.flag-icon svg {
+  display: block;
+  width: 22px;
+  height: 16px;
+  border-radius: 3px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+
+.lang-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 148px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  z-index: 40;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 14px;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55);
+}
+
+.lang-menu[hidden] {
+  display: none;
+}
+
+.lang-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-main);
+  font-family: var(--font-sans);
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.lang-option:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.lang-option-name {
+  flex: 1;
+}
+
+.lang-option-check {
+  opacity: 0;
+  color: var(--accent-cyan);
+  font-weight: 800;
+  font-size: 0.9rem;
+}
+
+.lang-option[aria-checked="true"] {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: rgba(56, 189, 248, 0.55);
+  font-weight: 700;
+}
+
+.lang-option[aria-checked="true"] .lang-option-check {
+  opacity: 1;
+}
+
+.setting-row-lang {
+  cursor: default;
+  flex-wrap: wrap;
+}
+
+.lang-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  flex-shrink: 0;
+}
+
+.lang-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.lang-seg-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-main);
+}
+
+.lang-seg-btn[aria-pressed="true"] {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.28), rgba(14, 165, 233, 0.32));
+  border-color: rgba(56, 189, 248, 0.6);
+  color: #ffffff;
+}
+
+.lang-seg-btn .flag-icon svg {
+  width: 18px;
+  height: 13px;
+}
+
+:lang(th) .action-btn .btn-label,
+:lang(th) .level-badge .level-title,
+:lang(th) .showcase-volume {
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+:lang(th) .level-badge .level-title,
+:lang(th) .level-badge .level-sub {
+  line-height: 1.3;
+}
+
+@media (max-width: 560px) {
+  .flag-icon svg {
+    width: 19px;
+    height: 14px;
+  }
+
+  .action-btn {
+    padding: 7px 10px;
+    min-width: 58px;
+  }
+
+  :lang(th) .action-btn .btn-label {
+    font-size: 0.7rem;
+  }
+}
+
+@media (max-width: 440px) {
+  .flag-icon svg {
+    width: 17px;
+    height: 12px;
   }
 }

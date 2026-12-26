@@ -7,6 +7,7 @@ import { SceneManager } from './render/SceneManager.js';
 import { UIManager } from './ui/UIManager.js';
 import { LevelGenerator } from './game/LevelGenerator.js';
 import { StoryManager } from './story/StoryManager.js';
+import { i18n } from './i18n/I18nManager.js';
 
 class AquaSortGame {
   constructor() {
@@ -105,7 +106,7 @@ class AquaSortGame {
     const isDeadlocked = !hasMove && !this.isAutoSolving;
     this.uiManager.setDeadlockState(isDeadlocked);
     if (notifyDeadlock && isDeadlocked && !this.wasDeadlocked) {
-      this.uiManager.showToast('No legal moves left — try Undo or +1 Bottle!', 2800);
+      this.uiManager.showToast(i18n.t('toasts.deadlock'), 2800);
     }
     this.wasDeadlocked = isDeadlocked;
   }
@@ -128,7 +129,7 @@ class AquaSortGame {
         return;
       }
       // Pause Blitz clock cleanly while any dialog/modal is open
-      if (this.hasOpenModal()) return;
+      if (this.hasOpenModal() || this.uiManager.isLangMenuOpen()) return;
 
       this.blitzTimeLeft -= 1;
       this.uiManager.setBlitzTimer(this.blitzTimeLeft);
@@ -252,7 +253,7 @@ class AquaSortGame {
     this.sceneManager.setupBoard(this.gameState.bottles, this.gameState.selectedSkin, this.getBoardOptions());
     this.startBlitzClock();
     this.syncAssistUI(false);
-    this.uiManager.showToast('⚡ Blitz started! +15s per solved board!');
+    this.uiManager.showToast(i18n.t('toasts.blitzStart'));
   }
 
   startSpecialChallenge(mode, stage = 0) {
@@ -268,14 +269,14 @@ class AquaSortGame {
     this.uiManager.updateHUD();
     this.syncAssistUI(false);
     if (mode === 'locked') {
-      this.uiManager.showToast('🔒 Complete any 1 color to unlock the sealed bottle!');
+      this.uiManager.showToast(i18n.t('toasts.lockedHint'));
     } else if (mode === 'tall') {
-      this.uiManager.showToast('🧪 5-Layer Tall Carafes active!');
+      this.uiManager.showToast(i18n.t('toasts.tallActive'));
     } else if (mode === 'colortarget') {
       const target = [...this.gameState.bottleColorTargets.values()][0];
       this.uiManager.showToast(target
-        ? `🎯 The ringed bottle only accepts ${target.name}!`
-        : '🎯 Match the color-ringed bottle!');
+        ? i18n.t('toasts.colorTargetRing', { color: i18n.colorName(target.name) })
+        : i18n.t('toasts.colorTargetGeneric'));
     }
   }
 
@@ -322,7 +323,7 @@ class AquaSortGame {
       this.manualBackgroundChapter = null;
       const chapter = StoryManager.getChapterForLevel(this.gameState.currentLevel);
       this.sceneManager.setBackgroundById(chapter.backgroundId);
-      this.uiManager.showToast(`Room synced to Chapter ${chapter.chapterNumber}`, 1800);
+      this.uiManager.showToast(i18n.t('toasts.roomSynced', { ch: chapter.chapterNumber }), 1800);
     }
   }
 
@@ -338,13 +339,13 @@ class AquaSortGame {
     this.resetCombo();
     this.gameState.resetAllProgress();
     this.loadLevel(1);
-    this.uiManager.showToast('✨ Progress reset! Welcome back to Chapter 1, Level 1.', 2600);
+    this.uiManager.showToast(i18n.t('toasts.progressReset'), 2600);
   }
 
   handleSkinChange(skin) {
     if (this.gameState.isPouring) {
       this.pendingSkinChange = skin;
-      this.uiManager.showToast('Bottle skin will update after pour finishes!', 1600);
+      this.uiManager.showToast(i18n.t('toasts.skinDeferred'), 1600);
       return;
     }
     this.pendingSkinChange = null;
@@ -491,7 +492,7 @@ class AquaSortGame {
         return;
       }
 
-      if (this.hasOpenModal()) return;
+      if (this.hasOpenModal() || this.uiManager.isLangMenuOpen()) return;
 
       const key = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && key === 'z') {
@@ -552,7 +553,7 @@ class AquaSortGame {
     this.sound.playError(this.getBottleAudioContext(targetIdx));
     this.haptic.error();
     this.sceneManager.shakeBottle(targetIdx);
-    this.uiManager.showToast('🔒 Complete any 1 bottle to unlock this flask!', 2200);
+    this.uiManager.showToast(i18n.t('toasts.lockedFlask'), 2200);
   }
 
   processBottleInteraction(index) {
@@ -577,11 +578,11 @@ class AquaSortGame {
       this.haptic.error();
       this.sceneManager.shakeBottle(res.target);
       if (res.reason === 'full') {
-        this.uiManager.showToast('Bottle is already full!', 1600);
+        this.uiManager.showToast(i18n.t('toasts.bottleFull'), 1600);
       } else if (res.reason === 'mismatch') {
-        this.uiManager.showToast('Top colors do not match!', 1600);
+        this.uiManager.showToast(i18n.t('toasts.colorMismatch'), 1600);
       } else if (res.reason === 'color_target' && res.targetColor) {
-        this.uiManager.showToast(`🎯 This bottle only accepts ${res.targetColor.name}!`, 2000);
+        this.uiManager.showToast(i18n.t('toasts.colorTargetInvalid', { color: i18n.colorName(res.targetColor.name) }), 2000);
       }
     } else if (res.action === 'pour') {
       this.executePourAnimation(res);
@@ -692,7 +693,7 @@ class AquaSortGame {
         if (result.unlockedBottles && result.unlockedBottles.length > 0) {
           this.sound.playUnlock(this.getBottleAudioContext(result.unlockedBottles[0]));
           result.unlockedBottles.forEach((idx) => this.sceneManager.unlockBottleVisual(idx));
-          this.uiManager.showToast('🔓 Sealed bottle unlocked!', 2400);
+          this.uiManager.showToast(i18n.t('toasts.bottleUnlocked'), 2400);
         }
 
         this.gameState.isPouring = false;
@@ -709,7 +710,7 @@ class AquaSortGame {
           if (this.gameState.gameMode === 'blitz') {
             this.blitzTimeLeft += 15;
             this.uiManager.setBlitzTimer(this.blitzTimeLeft);
-            this.uiManager.showToast(`⚡ Board Cleared! +15s • Score: ${this.gameState.blitzScore}`, 1600);
+            this.uiManager.showToast(i18n.t('toasts.blitzCleared', { score: this.gameState.blitzScore }), 1600);
             if (this.blitzNextTimer) clearTimeout(this.blitzNextTimer);
             this.blitzNextTimer = setTimeout(() => {
               this.blitzNextTimer = null;
@@ -797,7 +798,7 @@ class AquaSortGame {
       this.sound.playError();
       this.haptic.error();
       if (this.uiManager.openGiveUpModal) {
-        this.uiManager.openGiveUpModal('No forward move found — try Undo, +1 Bottle, or Restart!');
+        this.uiManager.openGiveUpModal(i18n.t('toasts.hintNoMove'));
       } else {
         this.uiManager.openModal(this.uiManager.modalGiveUp);
       }
@@ -816,7 +817,7 @@ class AquaSortGame {
     );
     if (!path || path.length === 0) {
       this.sound.playError();
-      this.uiManager.showToast('Current board has no forward path. Try Restart or +1 Bottle!');
+      this.uiManager.showToast(i18n.t('toasts.autoSolveNoPath'));
       return;
     }
 
