@@ -39,9 +39,10 @@ class SoundManager {
     this.masterGain = null;
     this.compressor = null;
 
-    // Pre-computed stereo noise buffers
+    // Pre-computed stereo noise & physical liquid buffers
     this.whiteNoiseBuffer = null;
     this.pinkNoiseBuffer = null;
+    this.waterPourBuffer = null;
 
     try {
       this.isMuted = localStorage.getItem('aquasort_muted') === '1';
@@ -58,6 +59,7 @@ class SoundManager {
       this._buildMasterBus();
       this.whiteNoiseBuffer = this._createWhiteNoiseBuffer(2.5);
       this.pinkNoiseBuffer = this._createPinkNoiseBuffer(2.5);
+      this.waterPourBuffer = this._createWaterPourBuffer(2.8);
     }
 
     if (this.ctx && this.ctx.state === 'suspended') {
@@ -222,6 +224,115 @@ class SoundManager {
         b6 = white * 0.115926;
       }
     }
+    return buffer;
+  }
+
+  // Physically-modeled stereo water-pouring texture (van den Doel Minnaert bubble cloud
+  // + correlated micro-splash spray), seamlessly loopable for instant zero-CPU pour playback.
+  _createWaterPourBuffer(seconds = 2.8) {
+    const ctx = this.ctx;
+    const sr = ctx.sampleRate;
+    const len = Math.ceil(sr * seconds);
+    const buffer = ctx.createBuffer(2, len, sr);
+    const L = buffer.getChannelData(0);
+    const R = buffer.getChannelData(1);
+
+    // 1) Correlated wet splash & surface breakup bed (band-limited turbulent liquid spray)
+    let hpL = 0, lpL = 0, hpR = 0, lpR = 0;
+    let flowMod = 0.78;
+    let flowTarget = 0.78;
+    let flowTimer = 0;
+
+    for (let i = 0; i < len; i++) {
+      if (flowTimer <= 0) {
+        flowTarget = 0.52 + Math.random() * 0.48;
+        flowTimer = Math.floor(sr * (0.025 + Math.random() * 0.055));
+      }
+      flowTimer--;
+      flowMod += 0.0025 * (flowTarget - flowMod);
+
+      const wL = Math.random() * 2 - 1;
+      const wR = Math.random() * 2 - 1;
+
+      hpL += 0.11 * (wL - hpL);
+      const hiL = wL - hpL;
+      lpL += 0.48 * (hiL - lpL);
+
+      hpR += 0.11 * (wR - hpR);
+      const hiR = wR - hpR;
+      lpR += 0.48 * (hiR - lpR);
+
+      const mono = (lpL + lpR) * 0.35;
+      L[i] = (lpL * 0.65 + mono) * flowMod * 0.18;
+      R[i] = (lpR * 0.65 + mono) * flowMod * 0.18;
+    }
+
+    // 2) High-density Minnaert water bubbles (~255 bubbles/sec, power-law radii 0.75-4.4mm)
+    //    Wraps smoothly around buffer end so loop playback has zero seam.
+    const bubbleCount = Math.floor(seconds * 255);
+    const twoPi = Math.PI * 2;
+
+    for (let b = 0; b < bubbleCount; b++) {
+      const startSample = Math.floor(Math.random() * len);
+
+      const u = Math.random();
+      const radiusMm = 0.75 + Math.pow(u, 2.35) * 3.65;
+      const f0 = 3000 / radiusMm;
+
+      const damping = 0.043 * f0 + 0.0014 * Math.pow(f0, 1.5);
+      const xi = 0.085 + Math.random() * 0.105;
+
+      const durSec = Math.min(0.065, Math.max(0.007, 5.5 / damping));
+      const nSamples = Math.floor(durSec * sr);
+      const attackSamples = Math.max(4, Math.floor(0.0012 * sr));
+
+      const amp = (0.09 + Math.pow(radiusMm / 4.4, 0.85) * 0.24) * (0.75 + Math.random() * 0.5);
+
+      const pan = (Math.random() * 2 - 1) * 0.38;
+      const gainL = amp * Math.cos((pan + 1) * Math.PI * 0.25);
+      const gainR = amp * Math.sin((pan + 1) * Math.PI * 0.25);
+
+      let phase = 0;
+      for (let s = 0; s < nSamples; s++) {
+        const t = s / sr;
+        const env = (s < attackSamples ? s / attackSamples : 1.0) * Math.exp(-damping * t);
+        const instFreq = f0 * (1 + xi * damping * t);
+        phase += (twoPi * instFreq) / sr;
+        const sample = Math.sin(phase) * env;
+
+        const idx = (startSample + s) % len;
+        L[idx] += sample * gainL;
+        R[idx] += sample * gainR;
+      }
+
+      if (radiusMm > 2.2) {
+        const splashLen = Math.floor(0.006 * sr);
+        const splashAmp = 0.06 * (radiusMm / 4.4);
+        for (let s = 0; s < splashLen; s++) {
+          const idx = (startSample + s) % len;
+          const env = 1 - s / splashLen;
+          const n = (Math.random() * 2 - 1) * env * splashAmp;
+          L[idx] += n * gainL * 2.2;
+          R[idx] += n * gainR * 2.2;
+        }
+      }
+    }
+
+    // 3) Soft-saturate & normalize to clean, predictable studio level
+    let peak = 0;
+    for (let i = 0; i < len; i++) {
+      L[i] = Math.tanh(L[i] * 1.15);
+      R[i] = Math.tanh(R[i] * 1.15);
+      peak = Math.max(peak, Math.abs(L[i]), Math.abs(R[i]));
+    }
+    if (peak > 0.001) {
+      const scale = 0.86 / peak;
+      for (let i = 0; i < len; i++) {
+        L[i] *= scale;
+        R[i] *= scale;
+      }
+    }
+
     return buffer;
   }
 
@@ -715,8 +826,9 @@ class SoundManager {
   }
 
   // -------------------------------------------------------------------------
-  // 4. LIQUID POURING — AAA Physical Pour with Rising Cavity Resonance
-  //    & Stochastic Minnaert Bubble Engine (Preserves beloved watery feel!)
+  // 4. LIQUID POURING — Photorealistic Water-Into-Glass Foley Engine
+  //    Physically-modeled Minnaert bubble stream + rising glass-tube Helmholtz
+  //    air-column resonance + organic pour splash onset & final settle droplet.
   // -------------------------------------------------------------------------
   startPourSound(duration = 0.8, options = {}) {
     if (this.isMuted) return;
@@ -726,6 +838,10 @@ class SoundManager {
     this.stopPourSound();
 
     const ctx = this.ctx;
+    if (!this.waterPourBuffer) {
+      this.waterPourBuffer = this._createWaterPourBuffer(2.8);
+    }
+
     const safeDuration = Math.max(0.28, duration);
     const {
       toFill = 0.25,
@@ -733,163 +849,166 @@ class SoundManager {
       pan = 0
     } = options;
 
+    const fillStart = clamp(toFill, 0, 1);
+    const fillEnd = clamp(Math.max(fillStart + 0.16, toEndFill), 0.18, 1.0);
     const t = this._now();
     const sources = [];
     const nodes = [];
 
-    // Master envelope for the entire pour (silky fade-in & fade-out, clean interruption)
+    // Master pour envelope (natural liquid establish -> steady flow -> graceful tilt-back taper)
     const masterEnv = ctx.createGain();
     masterEnv.gain.setValueAtTime(0.0001, t);
-    masterEnv.gain.linearRampToValueAtTime(1.0, t + 0.038);
-    masterEnv.gain.setValueAtTime(1.0, Math.max(t + 0.04, t + safeDuration - 0.075));
-    masterEnv.gain.exponentialRampToValueAtTime(0.0001, t + safeDuration + 0.02);
+    masterEnv.gain.linearRampToValueAtTime(1.0, t + 0.048);
+    masterEnv.gain.setValueAtTime(1.0, Math.max(t + 0.055, t + safeDuration - 0.095));
+    masterEnv.gain.exponentialRampToValueAtTime(0.0001, t + safeDuration + 0.025);
 
-    const outNode = this._connectVoice(masterEnv, { pan, reverbSend: 0.28 });
+    const outNode = this._connectVoice(masterEnv, { pan, reverbSend: 0.24 });
     nodes.push(masterEnv, outNode);
 
-    // --- Layer A: Primary Liquid Stream (Helmholtz Cavity Pitch Rise) ---
-    const streamNoise = ctx.createBufferSource();
-    streamNoise.buffer = this.pinkNoiseBuffer;
-    streamNoise.loop = true;
+    // Subtle organic pour flow ebb (gentle bottle-neck liquid undulation, strictly positive)
+    const flowGain = ctx.createGain();
+    flowGain.gain.setValueAtTime(0.92, t);
+    const flowLFO = ctx.createOscillator();
+    const flowDepth = ctx.createGain();
+    flowLFO.type = 'sine';
+    flowLFO.frequency.setValueAtTime(4.8 + Math.random() * 1.4, t);
+    flowDepth.gain.setValueAtTime(0.11, t);
+    flowLFO.connect(flowDepth);
+    flowDepth.connect(flowGain.gain);
+    flowGain.connect(masterEnv);
 
-    const cavityFilter = ctx.createBiquadFilter();
-    cavityFilter.type = 'bandpass';
-    const fStart = 390 + clamp(toFill, 0, 1) * 320;
-    const fEnd = Math.max(fStart + 140, 560 + clamp(toEndFill, 0, 1) * 520);
-    cavityFilter.frequency.setValueAtTime(fStart, t);
-    cavityFilter.frequency.exponentialRampToValueAtTime(fEnd, t + safeDuration);
-    cavityFilter.Q.setValueAtTime(3.6, t);
+    // Primary water texture source (van den Doel Minnaert bubbles + wet splash spray)
+    const waterSrc = ctx.createBufferSource();
+    waterSrc.buffer = this.waterPourBuffer;
+    waterSrc.loop = true;
 
-    // Subtle organic turbulence LFO modulating the cavity resonance
-    const turbLFO = ctx.createOscillator();
-    const turbDepth = ctx.createGain();
-    turbLFO.type = 'sine';
-    turbLFO.frequency.setValueAtTime(6.2 + Math.random() * 1.4, t);
-    turbDepth.gain.setValueAtTime(42, t);
-    turbLFO.connect(turbDepth);
-    turbDepth.connect(cavityFilter.frequency);
+    // --- Branch 1: Direct Wet Water Stream & Bubble Clarity ---
+    const wetHPF = ctx.createBiquadFilter();
+    wetHPF.type = 'highpass';
+    wetHPF.frequency.setValueAtTime(520, t);
+    wetHPF.Q.value = 0.7;
 
-    const streamGain = ctx.createGain();
-    streamGain.gain.setValueAtTime(0.24, t);
-    streamGain.gain.linearRampToValueAtTime(0.32, t + safeDuration * 0.65);
-    streamGain.gain.linearRampToValueAtTime(0.22, t + safeDuration);
+    const wetLPF = ctx.createBiquadFilter();
+    wetLPF.type = 'lowpass';
+    wetLPF.frequency.setValueAtTime(5800, t);
+    wetLPF.Q.value = 0.7;
 
-    streamNoise.connect(cavityFilter);
-    cavityFilter.connect(streamGain);
-    streamGain.connect(masterEnv);
+    const wetGain = ctx.createGain();
+    wetGain.gain.setValueAtTime(0.18, t);
+    wetGain.gain.linearRampToValueAtTime(0.21, t + safeDuration * 0.55);
+    wetGain.gain.linearRampToValueAtTime(0.14, t + safeDuration);
 
-    // --- Layer B: High-Definition Surface Aeration / Crisp Liquid Sparkle ---
-    const fizzFilter = ctx.createBiquadFilter();
-    fizzFilter.type = 'bandpass';
-    fizzFilter.frequency.setValueAtTime(2100 + clamp(toFill, 0, 1) * 450, t);
-    fizzFilter.frequency.exponentialRampToValueAtTime(3100 + clamp(toEndFill, 0, 1) * 700, t + safeDuration);
-    fizzFilter.Q.setValueAtTime(1.5, t);
+    waterSrc.connect(wetHPF);
+    wetHPF.connect(wetLPF);
+    wetLPF.connect(wetGain);
+    wetGain.connect(flowGain);
 
-    const fizzGain = ctx.createGain();
-    fizzGain.gain.setValueAtTime(0.062, t);
-    fizzGain.gain.linearRampToValueAtTime(0.085, t + safeDuration * 0.6);
-    fizzGain.gain.linearRampToValueAtTime(0.04, t + safeDuration);
+    // --- Branch 2: Rising Glass-Bottle Air-Column Resonance (Helmholtz Cavity) ---
+    const cavityF1Start = 420 + fillStart * 500;
+    const cavityF1End = Math.max(cavityF1Start + 165, 570 + fillEnd * 760);
 
-    streamNoise.connect(fizzFilter);
-    fizzFilter.connect(fizzGain);
-    fizzGain.connect(masterEnv);
+    const cavity1 = ctx.createBiquadFilter();
+    cavity1.type = 'bandpass';
+    cavity1.frequency.setValueAtTime(cavityF1Start, t);
+    cavity1.frequency.exponentialRampToValueAtTime(cavityF1End, t + safeDuration);
+    cavity1.Q.setValueAtTime(7.2, t);
 
-    // --- Layer C: Warm Resonant Liquid Glug Body (Honors original warm pour character) ---
-    const glugOsc = ctx.createOscillator();
-    const glugGain = ctx.createGain();
-    glugOsc.type = 'sine';
-    const gStart = 245 + clamp(toFill, 0, 1) * 95;
-    const gMid = 370 + clamp(toEndFill, 0, 1) * 145;
-    const gEnd = 330 + clamp(toEndFill, 0, 1) * 185;
-    glugOsc.frequency.setValueAtTime(gStart, t);
-    glugOsc.frequency.exponentialRampToValueAtTime(gMid, t + safeDuration * 0.52);
-    glugOsc.frequency.exponentialRampToValueAtTime(gEnd, t + safeDuration);
+    const cavity1Gain = ctx.createGain();
+    cavity1Gain.gain.setValueAtTime(0.34, t);
+    cavity1Gain.gain.linearRampToValueAtTime(0.40, t + safeDuration * 0.72);
+    cavity1Gain.gain.linearRampToValueAtTime(0.29, t + safeDuration);
 
-    // Gentle rhythmic liquid pulse (stays strictly positive, faded out cleanly by masterEnv)
-    const glugLFO = ctx.createOscillator();
-    const glugLFOGain = ctx.createGain();
-    glugLFO.type = 'sine';
-    glugLFO.frequency.setValueAtTime(7.8, t);
-    glugLFOGain.gain.setValueAtTime(0.024, t);
+    waterSrc.connect(cavity1);
+    cavity1.connect(cavity1Gain);
+    cavity1Gain.connect(flowGain);
 
-    glugGain.gain.setValueAtTime(0.085, t);
-    glugGain.gain.linearRampToValueAtTime(0.095, t + safeDuration * 0.55);
-    glugGain.gain.linearRampToValueAtTime(0.052, t + safeDuration);
+    // Secondary glass tube harmonic formant (2.18x primary air column)
+    const cavity2 = ctx.createBiquadFilter();
+    cavity2.type = 'bandpass';
+    cavity2.frequency.setValueAtTime(cavityF1Start * 2.18, t);
+    cavity2.frequency.exponentialRampToValueAtTime(Math.min(4600, cavityF1End * 2.18), t + safeDuration);
+    cavity2.Q.setValueAtTime(5.2, t);
 
-    glugLFO.connect(glugLFOGain);
-    glugLFOGain.connect(glugGain.gain);
-    glugOsc.connect(glugGain);
-    glugGain.connect(masterEnv);
+    const cavity2Gain = ctx.createGain();
+    cavity2Gain.gain.setValueAtTime(0.13, t);
+    cavity2Gain.gain.linearRampToValueAtTime(0.17, t + safeDuration * 0.7);
+    cavity2Gain.gain.linearRampToValueAtTime(0.11, t + safeDuration);
 
-    sources.push(streamNoise, turbLFO, glugOsc, glugLFO);
-    nodes.push(
-      streamNoise, cavityFilter, turbLFO, turbDepth, streamGain,
-      fizzFilter, fizzGain, glugOsc, glugGain, glugLFO, glugLFOGain
-    );
+    waterSrc.connect(cavity2);
+    cavity2.connect(cavity2Gain);
+    cavity2Gain.connect(flowGain);
 
-    // --- Layer D: Stochastic Minnaert Water Bubbles / Droplets ---
-    const bubbleBus = ctx.createGain();
-    bubbleBus.gain.value = 1.0;
-    bubbleBus.connect(masterEnv);
-    nodes.push(bubbleBus);
+    // --- Branch 3: Soft Liquid Stream Body (Excitation into Cavity1/2 for smooth glass warmth) ---
+    const streamAir = ctx.createBufferSource();
+    streamAir.buffer = this.pinkNoiseBuffer;
+    streamAir.loop = true;
 
-    let cursor = 0.025;
-    const endWindow = Math.max(0.12, safeDuration - 0.065);
-    while (cursor < endWindow) {
-      const progress = clamp(cursor / safeDuration, 0, 1);
-      const localFill = toFill + (toEndFill - toFill) * progress;
-      const baseBubbleFreq = (320 + localFill * 460) * (0.78 + Math.random() * 0.52);
-      const bubbleDur = 0.024 + Math.random() * 0.024;
-      const sweepRatio = 1.38 + Math.random() * 0.36;
-      const bubbleAmp = (0.042 + Math.random() * 0.048) * (0.8 + 0.3 * Math.sin(progress * Math.PI));
+    const airGain = ctx.createGain();
+    airGain.gain.setValueAtTime(0.38, t);
+    airGain.gain.linearRampToValueAtTime(0.46, t + safeDuration * 0.65);
+    airGain.gain.linearRampToValueAtTime(0.25, t + safeDuration);
 
-      const bOsc = this._playWaterBubble({
-        time: t + cursor,
-        startFreq: baseBubbleFreq,
-        endFreq: baseBubbleFreq * sweepRatio,
-        duration: bubbleDur,
-        gain: bubbleAmp,
-        destination: bubbleBus
-      });
-      sources.push(bOsc);
+    streamAir.connect(airGain);
+    airGain.connect(cavity1);
+    airGain.connect(cavity2);
 
-      // Organic spacing between bubbles (slightly denser mid-pour)
-      cursor += 0.034 + Math.random() * 0.044;
-    }
-
-    // --- Layer E: Crisp Final Settle Droplet as stream closes ---
-    const settleFreq = 580 + clamp(toEndFill, 0, 1) * 420;
-    const settleOsc = this._playWaterBubble({
-      time: t + Math.max(0.08, safeDuration - 0.055),
-      startFreq: settleFreq * 0.82,
-      endFreq: settleFreq * 1.48,
-      duration: 0.042,
-      gain: 0.072,
-      destination: bubbleBus
+    // --- Branch 4: Crisp Initial Water-Hit Contact Splash + Final Settle Droplet ---
+    const hitFreq = 680 + fillStart * 380;
+    const hitDrop1 = this._playWaterBubble({
+      time: t + 0.008,
+      startFreq: hitFreq,
+      endFreq: hitFreq * 1.24,
+      duration: 0.022,
+      gain: 0.095,
+      destination: masterEnv
     });
-    sources.push(settleOsc);
+    const hitDrop2 = this._playWaterBubble({
+      time: t + 0.028,
+      startFreq: hitFreq * 1.32,
+      endFreq: hitFreq * 1.56,
+      duration: 0.018,
+      gain: 0.075,
+      destination: masterEnv
+    });
+
+    const endFreq = 860 + fillEnd * 560;
+    const settleDrop = this._playWaterBubble({
+      time: t + Math.max(0.10, safeDuration - 0.06),
+      startFreq: endFreq,
+      endFreq: endFreq * 1.22,
+      duration: 0.026,
+      gain: 0.088,
+      destination: masterEnv
+    });
+
+    sources.push(waterSrc, streamAir, flowLFO, hitDrop1, hitDrop2, settleDrop);
+    nodes.push(
+      flowGain, flowLFO, flowDepth,
+      waterSrc, wetHPF, wetLPF, wetGain,
+      cavity1, cavity1Gain, cavity2, cavity2Gain,
+      streamAir, airGain
+    );
 
     const pour = { masterEnv, sources, nodes, stopped: false };
     this.activePour = pour;
 
-    streamNoise.onended = () => {
+    waterSrc.onended = () => {
       if (this.activePour === pour) {
         this.activePour = null;
       }
       this._disconnectPour(pour);
     };
 
-    const startOffset = Math.random() * 0.8;
-    streamNoise.start(t, startOffset);
-    turbLFO.start(t);
-    glugOsc.start(t);
-    glugLFO.start(t);
+    const waterOffset = Math.random() * (this.waterPourBuffer.duration * 0.85);
+    const noiseOffset = Math.random() * 1.2;
+    waterSrc.start(t, waterOffset);
+    streamAir.start(t, noiseOffset);
+    flowLFO.start(t);
 
-    const stopAt = t + safeDuration + 0.03;
-    streamNoise.stop(stopAt);
-    turbLFO.stop(stopAt);
-    glugOsc.stop(stopAt);
-    glugLFO.stop(stopAt);
+    const stopAt = t + safeDuration + 0.035;
+    waterSrc.stop(stopAt);
+    streamAir.stop(stopAt);
+    flowLFO.stop(stopAt);
   }
 
   // -------------------------------------------------------------------------
