@@ -599,6 +599,14 @@ export class SceneManager {
     return theme;
   }
 
+  setBackgroundById(themeId) {
+    const theme = this.backgroundManager.applyThemeById(themeId, this.scene, this.lights, (t, tex) => {
+      this.applyStudioEnvironment(t, tex?.userData?.sourceImage || null);
+    });
+    this.applyStudioEnvironment(theme);
+    return theme;
+  }
+
   setRandomBackground() {
     const theme = this.backgroundManager.randomize(this.scene, this.lights, (t, tex) => {
       this.applyStudioEnvironment(t, tex?.userData?.sourceImage || null);

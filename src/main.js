@@ -6,6 +6,7 @@ import { hapticManager } from './game/HapticManager.js';
 import { SceneManager } from './render/SceneManager.js';
 import { UIManager } from './ui/UIManager.js';
 import { LevelGenerator } from './game/LevelGenerator.js';
+import { StoryManager } from './story/StoryManager.js';
 
 class AquaSortGame {
   constructor() {
@@ -35,7 +36,9 @@ class AquaSortGame {
         onStartDaily: () => this.startDailyChallenge(),
         onStartBlitz: () => this.startBlitzMode(),
         onStartChallenge: (mode) => this.startSpecialChallenge(mode, 0),
-        onNextLevel: () => this.handleVictoryPrimaryAction()
+        onNextLevel: () => this.handleVictoryPrimaryAction(),
+        onSyncBackgroundToggle: (enabled) => this.handleSyncBackgroundToggle(enabled),
+        onResetProgress: () => this.handleResetProgress()
       }
     );
 
@@ -44,6 +47,7 @@ class AquaSortGame {
     this.autoSolveTimer = null;
     this.pendingSkinChange = null;
     this.wasDeadlocked = false;
+    this.manualBackgroundChapter = null;
 
     // Input queue during active pour (up to 2 taps)
     this.queuedClicks = [];
@@ -206,7 +210,15 @@ class AquaSortGame {
     this.pendingSkinChange = null;
     this.resetCombo();
     this.gameState.startLevel(levelNum);
-    this.applyRandomBackground();
+    if (this.gameState.syncStoryBackground) {
+      const chapter = StoryManager.getChapterForLevel(this.gameState.currentLevel);
+      if (this.manualBackgroundChapter !== chapter.chapterNumber) {
+        this.sceneManager.setBackgroundById(chapter.backgroundId);
+        this.manualBackgroundChapter = null;
+      }
+    } else {
+      this.applyRandomBackground();
+    }
     this.sceneManager.setupBoard(this.gameState.bottles, this.gameState.selectedSkin, this.getBoardOptions());
     this.uiManager.updateHUD();
     this.syncAssistUI(false);
@@ -297,7 +309,36 @@ class AquaSortGame {
   }
 
   cycleBackground() {
+    if (this.gameState.gameMode === 'campaign') {
+      this.manualBackgroundChapter = StoryManager.getChapterNumberForLevel(this.gameState.currentLevel);
+    }
     this.sceneManager.cycleBackground();
+  }
+
+  handleSyncBackgroundToggle(enabled) {
+    this.gameState.syncStoryBackground = Boolean(enabled);
+    this.gameState.saveProgress();
+    if (enabled && this.gameState.gameMode === 'campaign') {
+      this.manualBackgroundChapter = null;
+      const chapter = StoryManager.getChapterForLevel(this.gameState.currentLevel);
+      this.sceneManager.setBackgroundById(chapter.backgroundId);
+      this.uiManager.showToast(`Room synced to Chapter ${chapter.chapterNumber}`, 1800);
+    }
+  }
+
+  handleResetProgress() {
+    this.clearPendingTimers();
+    this.cancelAutoSolve();
+    this.stopBlitzTimer();
+    this.queuedClicks = [];
+    this.pendingSkinChange = null;
+    this.manualBackgroundChapter = null;
+    this.blitzTimeLeft = 0;
+    this.blitzGameOver = false;
+    this.resetCombo();
+    this.gameState.resetAllProgress();
+    this.loadLevel(1);
+    this.uiManager.showToast('✨ Progress reset! Welcome back to Chapter 1, Level 1.', 2600);
   }
 
   handleSkinChange(skin) {
@@ -457,9 +498,13 @@ class AquaSortGame {
         this.restartLevel();
       } else if (key === 'b') {
         this.cycleBackground();
+      } else if (key === 'j') {
+        this.sound.playSelect();
+        this.uiManager.openJournal();
       } else if (key === 'm') {
         const active = this.sound.toggleSound();
         this.uiManager.elBtnSound.textContent = active ? '🔊' : '🔇';
+        if (this.uiManager.elSettingAudio) this.uiManager.elSettingAudio.checked = active;
       } else if (/^[1-9]$/.test(key) || key === '0') {
         const idx = key === '0' ? 9 : parseInt(key, 10) - 1;
         if (idx < this.gameState.bottles.length) {

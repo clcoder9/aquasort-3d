@@ -25,6 +25,10 @@
     <header id="hud-header" class="glass-panel">
       <div class="hud-group-left">
         <button id="btn-levels" class="hud-btn" title="Level Map" aria-label="Level Map">🗺️</button>
+        <button id="btn-journal" class="hud-btn has-badge" title="Alchemist's Journal (J)" aria-label="Alchemist's Journal">
+          📖
+          <span id="journal-unread-dot" class="hud-unread-dot" hidden aria-hidden="true"></span>
+        </button>
         <button id="btn-shop" class="hud-btn" title="Skins & Themes" aria-label="Skins and Themes">🧪</button>
         <button id="btn-daily" class="hud-btn" title="Daily Challenge" aria-label="Daily Challenge">📅</button>
       </div>
@@ -41,6 +45,7 @@
         </div>
         <button id="btn-bg" class="hud-btn" title="Change Background (B)" aria-label="Change Background">🖼️</button>
         <button id="btn-sound" class="hud-btn" title="Toggle Audio (M)" aria-label="Toggle Audio">🔊</button>
+        <button id="btn-settings" class="hud-btn" title="Settings" aria-label="Settings">⚙️</button>
       </div>
     </header>
 
@@ -77,19 +82,24 @@
     <!-- Victory Modal -->
     <dialog id="modal-victory" class="modal-dialog" closedby="none" aria-labelledby="victory-title">
       <div class="modal-card victory-card">
-        <h2 id="victory-title" class="modal-title" style="color: #38bdf8;">Level Completed! 🎉</h2>
-        <div class="victory-stars" id="victory-stars-container">
-          <span class="star-filled">⭐</span>
-          <span class="star-filled">⭐</span>
-          <span class="star-filled">⭐</span>
+        <div class="victory-scroll-body">
+          <h2 id="victory-title" class="modal-title" style="color: #38bdf8;">Level Completed! 🎉</h2>
+          <div class="victory-stars" id="victory-stars-container">
+            <span class="star-filled">⭐</span>
+            <span class="star-filled">⭐</span>
+            <span class="star-filled">⭐</span>
+          </div>
+          <div id="victory-best-badge" class="new-best-badge" hidden>🏆 New Best Moves!</div>
+          <p id="victory-stats-text" style="color: var(--text-muted); margin-bottom: 12px; font-weight: 600;">
+            Completed in 8 moves (Par: 8)
+          </p>
+          <div id="victory-story-card" class="victory-story-card" hidden></div>
+          <div id="victory-next-preview" class="next-preview"></div>
         </div>
-        <div id="victory-best-badge" class="new-best-badge" hidden>🏆 New Best Moves!</div>
-        <p id="victory-stats-text" style="color: var(--text-muted); margin-bottom: 14px; font-weight: 600;">
-          Completed in 8 moves (Par: 8)
-        </p>
-        <div id="victory-next-preview" class="next-preview"></div>
-        <button id="btn-next-level" type="button" class="btn-primary">Next Level ➔</button>
-        <button id="btn-replay-level" type="button" class="btn-secondary">Replay</button>
+        <div class="victory-actions">
+          <button id="btn-next-level" type="button" class="btn-primary">Next Level ➔</button>
+          <button id="btn-replay-level" type="button" class="btn-secondary">Replay</button>
+        </div>
       </div>
     </dialog>
 
@@ -185,6 +195,81 @@
           <button id="btn-giveup-restart" type="button" class="btn-secondary" style="margin-top: 6px;">🔄 Restart Level (Fresh Slate)</button>
           <button id="btn-giveup-autosolve" type="button" class="btn-secondary" style="margin-top: 6px;">✨ Watch Auto-Solve Solution</button>
           <button id="btn-giveup-skip" type="button" class="btn-secondary" style="margin-top: 6px; color: #fca5a5;">⏩ Skip to Next Level</button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Alchemist's Journal Modal -->
+    <dialog id="modal-journal" class="modal-dialog journal-dialog" closedby="any" aria-labelledby="journal-title">
+      <div class="modal-card journal-card">
+        <div class="modal-header">
+          <h2 id="journal-title" class="modal-title">📖 Alchemist's Journal</h2>
+          <button type="button" class="modal-close-btn" data-close="modal-journal" aria-label="Close">&times;</button>
+        </div>
+        <div class="modal-body journal-body">
+          <div class="journal-section-header">
+            <span class="journal-section-label" style="margin: 0;">Collected Keepsakes</span>
+            <span id="journal-keepsakes-count" class="journal-count-pill">0 / 100</span>
+          </div>
+          <div id="journal-keepsakes-shelf" class="keepsakes-shelf"></div>
+
+          <div class="journal-section-label" style="margin-top: 14px;">Volumes</div>
+          <div id="journal-volume-pills" class="volume-pills" role="tablist" aria-label="Story Volumes"></div>
+
+          <div class="journal-section-label" style="margin-top: 8px;">Chapters</div>
+          <div id="journal-chapter-pills" class="chapter-pills" role="tablist" aria-label="Story Chapters"></div>
+
+          <div id="journal-chapter-showcase" class="journal-showcase"></div>
+          <div id="journal-entries-list" class="journal-entries-list"></div>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Settings Modal -->
+    <dialog id="modal-settings" class="modal-dialog" closedby="any" aria-labelledby="settings-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="settings-title" class="modal-title">⚙️ Settings</h2>
+          <button type="button" class="modal-close-btn" data-close="modal-settings" aria-label="Close">&times;</button>
+        </div>
+        <div class="modal-body settings-body">
+          <div class="settings-list">
+            <label class="setting-row" for="setting-audio-toggle">
+              <div class="setting-info">
+                <div class="setting-label">🔊 Sound Effects</div>
+                <div class="setting-desc">Play glass clinks, pours, and chimes</div>
+              </div>
+              <input id="setting-audio-toggle" class="setting-switch" type="checkbox" checked>
+            </label>
+
+            <label class="setting-row" for="setting-sync-bg-toggle">
+              <div class="setting-info">
+                <div class="setting-label">🖼️ Sync Room to Story Chapter</div>
+                <div class="setting-desc">Auto-match the 3D room to your active chapter</div>
+              </div>
+              <input id="setting-sync-bg-toggle" class="setting-switch" type="checkbox" checked>
+            </label>
+          </div>
+
+          <div class="journal-section-label" style="margin-top: 16px;">Your Journey</div>
+          <div id="settings-summary-grid" class="settings-summary-grid"></div>
+
+          <div class="settings-danger-zone">
+            <div class="danger-zone-title">Fresh Start</div>
+            <p class="danger-zone-desc">
+              Want to replay the story from Chapter 1, Level 1? Resetting clears all progress locally on this device.
+            </p>
+            <button id="btn-reset-request" type="button" class="btn-danger-outline">🔄 Reset All Progress</button>
+            <div id="reset-confirm-box" class="reset-confirm-box" hidden>
+              <p class="reset-confirm-text">
+                This will reset all levels, stars, daily streaks, unlocked skins/themes, and Journal entries back to <strong>Level 1</strong>. This cannot be undone.
+              </p>
+              <div class="reset-confirm-actions">
+                <button id="btn-reset-cancel" type="button" class="btn-secondary" style="margin: 0;">Cancel</button>
+                <button id="btn-reset-confirm" type="button" class="btn-danger-solid">Yes, Reset to Level 1</button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </dialog>

@@ -43,6 +43,10 @@ export class GameState {
     this.unlockedSkins = ['classic'];
     this.unlockedThemes = ['vibrant'];
 
+    // Story & Settings
+    this.syncStoryBackground = true;
+    this.lastViewedStoryLevel = 0;
+
     // Runtime level state
     this.isDailyMode = false;
     this.bottles = [];
@@ -93,6 +97,8 @@ export class GameState {
         this.lastDailyDate = data.lastDailyDate || null;
         this.dailyCompleted = this.isDailyCompletedToday();
         this.blitzBestScore = data.blitzBestScore || 0;
+        this.syncStoryBackground = data.syncStoryBackground !== undefined ? Boolean(data.syncStoryBackground) : true;
+        this.lastViewedStoryLevel = data.lastViewedStoryLevel || 0;
         this.calculateTotalStars();
       }
     } catch (e) {
@@ -115,7 +121,9 @@ export class GameState {
         dailyStreak: this.dailyStreak,
         dailyBonusStars: this.dailyBonusStars,
         lastDailyDate: this.lastDailyDate,
-        blitzBestScore: this.blitzBestScore
+        blitzBestScore: this.blitzBestScore,
+        syncStoryBackground: this.syncStoryBackground,
+        lastViewedStoryLevel: this.lastViewedStoryLevel
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     } catch (e) {
@@ -628,5 +636,71 @@ export class GameState {
     this.unlockedLevel = Math.min(1000, Math.max(this.unlockedLevel, this.currentLevel));
     this.saveProgress();
     return true;
+  }
+
+  getCompletedLevelsSet() {
+    const completed = new Set();
+    for (const [lvlStr, stars] of Object.entries(this.levelStars || {})) {
+      const lvl = parseInt(lvlStr, 10);
+      if (Number.isFinite(lvl) && lvl >= 1 && stars > 0) {
+        completed.add(lvl);
+      }
+    }
+    // Retroactively unlock story entries for players already further along (e.g. Level 70)
+    const unlocked = Math.max(1, this.unlockedLevel || 1);
+    for (let lvl = 1; lvl < unlocked; lvl++) {
+      completed.add(lvl);
+    }
+    return completed;
+  }
+
+  getHighestCompletedLevel() {
+    let max = 0;
+    this.getCompletedLevelsSet().forEach((lvl) => {
+      if (lvl > max) max = lvl;
+    });
+    return max;
+  }
+
+  hasUnreadStory() {
+    return this.getHighestCompletedLevel() > (this.lastViewedStoryLevel || 0);
+  }
+
+  markStoryViewed() {
+    const highest = this.getHighestCompletedLevel();
+    if (highest > (this.lastViewedStoryLevel || 0)) {
+      this.lastViewedStoryLevel = highest;
+      this.saveProgress();
+    }
+  }
+
+  resetAllProgress() {
+    this.currentLevel = 1;
+    this.unlockedLevel = 1;
+    this.levelStars = {};
+    this.levelMoves = {};
+    this.totalStars = 0;
+
+    this.dailyDate = null;
+    this.dailyCompleted = false;
+    this.dailyStreak = 0;
+    this.dailyBonusStars = 0;
+    this.lastDailyDate = null;
+    this.lastDailyBonusEarned = false;
+    this.lastMoveWasNewBest = false;
+
+    this.blitzScore = 0;
+    this.blitzStage = 0;
+    this.blitzBestScore = 0;
+    this.challengeStage = 0;
+
+    this.selectedSkin = 'classic';
+    this.selectedTheme = 'vibrant';
+    this.unlockedSkins = ['classic'];
+    this.unlockedThemes = ['vibrant'];
+
+    this.lastViewedStoryLevel = 0;
+    // Preserve user preference for syncStoryBackground
+    this.saveProgress();
   }
 }

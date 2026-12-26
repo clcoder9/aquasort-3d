@@ -2,6 +2,22 @@
 
 import confetti from 'canvas-confetti';
 import { LevelGenerator, PALETTES } from '../game/LevelGenerator.js';
+import { StoryManager } from '../story/StoryManager.js';
+
+const ROMAN_NUMERALS = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+
+function toRoman(num) {
+  return ROMAN_NUMERALS[num] || String(num);
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 const SKIN_SVGS = {
   classic: `<svg width="36" height="52" viewBox="0 0 36 52" fill="none">
@@ -45,6 +61,8 @@ export class UIManager {
 
     this.levelSelectPage = 0;
     this.levelsPerPage = 25;
+    this.selectedJournalChapter = 1;
+    this.selectedJournalVolume = 1;
     this.toastTimer = null;
     this.comboTimer = null;
     this.blitzSecondsLeft = null;
@@ -66,6 +84,9 @@ export class UIManager {
     this.elBtnQuickFinish = document.getElementById('btn-quick-finish');
     this.elBtnSound = document.getElementById('btn-sound');
     this.elBtnBg = document.getElementById('btn-bg');
+    this.elBtnJournal = document.getElementById('btn-journal');
+    this.elJournalUnreadDot = document.getElementById('journal-unread-dot');
+    this.elBtnSettings = document.getElementById('btn-settings');
     this.elComboBadge = document.getElementById('combo-badge');
 
     this.modalVictory = document.getElementById('modal-victory');
@@ -73,16 +94,34 @@ export class UIManager {
     this.modalShop = document.getElementById('modal-shop');
     this.modalDaily = document.getElementById('modal-daily');
     this.modalGiveUp = document.getElementById('modal-giveup');
+    this.modalJournal = document.getElementById('modal-journal');
+    this.modalSettings = document.getElementById('modal-settings');
 
     this.elVictoryTitle = this.modalVictory.querySelector('.modal-title');
     this.elVictoryStars = document.getElementById('victory-stars-container');
     this.elVictoryBestBadge = document.getElementById('victory-best-badge');
     this.elVictoryStats = document.getElementById('victory-stats-text');
+    this.elVictoryStoryCard = document.getElementById('victory-story-card');
     this.elVictoryNextPreview = document.getElementById('victory-next-preview');
     this.elBtnNextLevel = document.getElementById('btn-next-level');
     this.elBtnReplayLevel = document.getElementById('btn-replay-level');
     this.elBtnGiveUpSkip = document.getElementById('btn-giveup-skip');
     this.elGiveUpMessage = this.modalGiveUp.querySelector('.modal-body p');
+
+    this.elJournalKeepsakes = document.getElementById('journal-keepsakes-shelf');
+    this.elJournalKeepsakesCount = document.getElementById('journal-keepsakes-count');
+    this.elJournalVolumePills = document.getElementById('journal-volume-pills');
+    this.elJournalChapterPills = document.getElementById('journal-chapter-pills');
+    this.elJournalShowcase = document.getElementById('journal-chapter-showcase');
+    this.elJournalEntries = document.getElementById('journal-entries-list');
+
+    this.elSettingAudio = document.getElementById('setting-audio-toggle');
+    this.elSettingSyncBg = document.getElementById('setting-sync-bg-toggle');
+    this.elSettingsSummary = document.getElementById('settings-summary-grid');
+    this.elBtnResetRequest = document.getElementById('btn-reset-request');
+    this.elResetConfirmBox = document.getElementById('reset-confirm-box');
+    this.elBtnResetCancel = document.getElementById('btn-reset-cancel');
+    this.elBtnResetConfirm = document.getElementById('btn-reset-confirm');
 
     this.elLevelGrid = document.getElementById('level-grid-container');
     this.elPaginationLabel = document.getElementById('pagination-label');
@@ -101,6 +140,13 @@ export class UIManager {
       this.openLevelSelect();
     });
 
+    if (this.elBtnJournal) {
+      this.elBtnJournal.addEventListener('click', () => {
+        this.sound.playSelect();
+        this.openJournal();
+      });
+    }
+
     document.getElementById('btn-shop').addEventListener('click', () => {
       this.sound.playSelect();
       this.openShop();
@@ -111,11 +157,72 @@ export class UIManager {
       this.openDailyModal();
     });
 
+    if (this.elBtnSettings) {
+      this.elBtnSettings.addEventListener('click', () => {
+        this.sound.playSelect();
+        this.openSettings();
+      });
+    }
+
     this.elBtnSound.addEventListener('click', () => {
       const active = this.sound.toggleSound();
       this.elBtnSound.textContent = active ? '🔊' : '🔇';
+      if (this.elSettingAudio) this.elSettingAudio.checked = active;
       this.haptic.tap();
     });
+
+    if (this.elSettingAudio) {
+      this.elSettingAudio.addEventListener('change', () => {
+        const shouldBeActive = this.elSettingAudio.checked;
+        if (shouldBeActive === this.sound.isMuted) {
+          const active = this.sound.toggleSound();
+          this.elBtnSound.textContent = active ? '🔊' : '🔇';
+          this.elSettingAudio.checked = active;
+        }
+        this.haptic.tap();
+      });
+    }
+
+    if (this.elSettingSyncBg) {
+      this.elSettingSyncBg.addEventListener('change', () => {
+        const enabled = this.elSettingSyncBg.checked;
+        this.sound.playSelect();
+        this.haptic.tap();
+        if (this.callbacks.onSyncBackgroundToggle) {
+          this.callbacks.onSyncBackgroundToggle(enabled);
+        }
+      });
+    }
+
+    if (this.modalSettings) {
+      this.modalSettings.addEventListener('close', () => {
+        if (this.elResetConfirmBox) this.elResetConfirmBox.hidden = true;
+      });
+    }
+
+    if (this.elBtnResetRequest && this.elResetConfirmBox) {
+      this.elBtnResetRequest.addEventListener('click', () => {
+        this.sound.playSelect();
+        this.elResetConfirmBox.hidden = false;
+      });
+    }
+
+    if (this.elBtnResetCancel && this.elResetConfirmBox) {
+      this.elBtnResetCancel.addEventListener('click', () => {
+        this.sound.playSelect();
+        this.elResetConfirmBox.hidden = true;
+      });
+    }
+
+    if (this.elBtnResetConfirm) {
+      this.elBtnResetConfirm.addEventListener('click', () => {
+        this.sound.playSelect();
+        this.haptic.tap();
+        if (this.elResetConfirmBox) this.elResetConfirmBox.hidden = true;
+        this.closeModal(this.modalSettings);
+        if (this.callbacks.onResetProgress) this.callbacks.onResetProgress();
+      });
+    }
 
     this.elBtnBg.addEventListener('click', () => {
       this.sound.playSelect();
@@ -365,6 +472,11 @@ export class UIManager {
 
     this.elStarsCount.textContent = this.state.totalStars;
 
+    if (this.elJournalUnreadDot) {
+      const unread = typeof this.state.hasUnreadStory === 'function' ? this.state.hasUnreadStory() : false;
+      this.elJournalUnreadDot.hidden = !unread;
+    }
+
     if (this.state.undoStack.length === 0 || this.state.isPouring) {
       this.elBtnUndo.classList.add('disabled');
     } else {
@@ -377,6 +489,85 @@ export class UIManager {
       this.elBtnExtraBottle.classList.add('disabled');
     } else {
       this.elBtnExtraBottle.classList.remove('disabled');
+    }
+  }
+
+  buildPostcardHtml(chapter, completedSteps, justRevealedStep = null, isLarge = false) {
+    const completedCount = completedSteps ? completedSteps.size : 0;
+    const slices = Array.from({ length: StoryManager.CHAPTER_SIZE }, (_, i) => {
+      const s = i + 1;
+      const revealed = completedSteps && completedSteps.has(s);
+      const just = justRevealedStep === s;
+      return `<div class="postcard-slice ${revealed ? 'revealed' : ''} ${just ? 'just-revealed' : ''}"></div>`;
+    }).join('');
+
+    const bgUrl = escapeHtml(chapter.backgroundImage);
+    const volLabel = chapter.volumeNumber ? `Vol. ${toRoman(chapter.volumeNumber)} • Ch. ${chapter.chapterNumber}` : `Chapter ${chapter.chapterNumber}`;
+    return `
+      <div class="story-postcard ${isLarge ? 'large' : ''}" style="background-image: url('${bgUrl}')">
+        <div class="postcard-slices">${slices}</div>
+        <div class="postcard-overlay">
+          <div class="postcard-top-row">
+            <span class="postcard-pill">${volLabel}</span>
+            <span class="postcard-pill">${completedCount}/${StoryManager.CHAPTER_SIZE}</span>
+          </div>
+          <div class="postcard-title">${escapeHtml(chapter.title)}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  renderVictoryStoryCard() {
+    if (!this.elVictoryStoryCard) return;
+    if (this.state.gameMode !== 'campaign') {
+      this.elVictoryStoryCard.hidden = true;
+      this.elVictoryStoryCard.innerHTML = '';
+      return;
+    }
+
+    const levelNum = this.state.currentLevel;
+    const info = StoryManager.getEntryForLevel(levelNum);
+    const { chapter, entry, step, isChapterFinale, nextLevelNum, nextChapterPreview } = info;
+    const completedSet = this.state.getCompletedLevelsSet();
+    const progress = StoryManager.getChapterProgress(chapter.chapterNumber, completedSet);
+
+    const keepsakeHtml = isChapterFinale
+      ? `
+        <div class="keepsake-earned-banner">
+          <span class="keepsake-earned-icon">${escapeHtml(chapter.keepsake.icon)}</span>
+          <div>
+            <div class="keepsake-earned-title">Keepsake Earned: ${escapeHtml(chapter.keepsake.name)}</div>
+            <div class="keepsake-earned-desc">${escapeHtml(chapter.keepsake.description)}</div>
+          </div>
+        </div>
+      `
+      : '';
+
+    const teaserLabel = isChapterFinale && nextChapterPreview
+      ? `Up Next — Chapter ${nextChapterPreview.chapterNumber}: ${escapeHtml(nextChapterPreview.title)}`
+      : (nextLevelNum ? `Next (Level ${nextLevelNum}): ${escapeHtml(entry.nextTeaser)}` : escapeHtml(entry.nextTeaser));
+
+    this.elVictoryStoryCard.innerHTML = `
+      ${this.buildPostcardHtml(chapter, progress.completedSteps, step, false)}
+      <div class="victory-story-content">
+        <div class="story-elixir-row">
+          <span class="story-elixir-badge">🧪 Brewed: ${escapeHtml(entry.elixir)}</span>
+          <button id="btn-victory-read-journal" type="button" class="story-link-btn">📖 Read Journal</button>
+        </div>
+        <p class="story-entry-text">${escapeHtml(entry.entry)}</p>
+        ${keepsakeHtml}
+        <div class="story-teaser-box">✨ ${teaserLabel}</div>
+      </div>
+    `;
+    this.elVictoryStoryCard.hidden = false;
+
+    const btnRead = document.getElementById('btn-victory-read-journal');
+    if (btnRead) {
+      btnRead.addEventListener('click', () => {
+        this.sound.playSelect();
+        this.closeModal(this.modalVictory);
+        this.openJournal(chapter.chapterNumber);
+      });
     }
   }
 
@@ -458,6 +649,7 @@ export class UIManager {
       : '';
     this.elVictoryStats.textContent = `Completed in ${this.state.movesCount} moves (Par: ${this.state.parMoves})${penaltyNote}${bonusNote}`;
 
+    this.renderVictoryStoryCard();
     this.renderNextLevelPreview();
 
     if (this.elBtnNextLevel) {
@@ -497,6 +689,10 @@ export class UIManager {
     }
     this.elVictoryStars.innerHTML = starsHtml;
     this.elVictoryStats.textContent = `Solved ${score} board${score === 1 ? '' : 's'}! Best: ${bestScore}`;
+    if (this.elVictoryStoryCard) {
+      this.elVictoryStoryCard.hidden = true;
+      this.elVictoryStoryCard.innerHTML = '';
+    }
     if (this.elVictoryNextPreview) this.elVictoryNextPreview.classList.remove('visible');
     if (this.elBtnNextLevel) this.elBtnNextLevel.textContent = `Back to Level ${this.state.currentLevel}`;
     if (this.elBtnReplayLevel) this.elBtnReplayLevel.textContent = 'Play Blitz Again';
@@ -692,5 +888,226 @@ export class UIManager {
         : "📅 Play Today's Challenge";
     }
     this.openModal(this.modalDaily);
+  }
+
+  openJournal(chapterNum = null) {
+    if (!this.modalJournal) return;
+    const activeChapter = chapterNum || StoryManager.getChapterNumberForLevel(this.state.currentLevel);
+    this.selectedJournalChapter = Math.max(1, activeChapter);
+    this.selectedJournalVolume = StoryManager.getVolumeNumberForChapter(this.selectedJournalChapter);
+    this.state.markStoryViewed();
+    this.renderJournal();
+    this.updateHUD();
+    this.openModal(this.modalJournal);
+  }
+
+  renderJournal() {
+    if (!this.elJournalKeepsakes || !this.elJournalChapterPills || !this.elJournalShowcase || !this.elJournalEntries) {
+      return;
+    }
+
+    const completedSet = this.state.getCompletedLevelsSet();
+    const highestUnlockedCh = Math.max(
+      StoryManager.getChapterNumberForLevel(this.state.unlockedLevel),
+      StoryManager.getChapterNumberForLevel(this.state.currentLevel)
+    );
+    const maxVisibleCh = Math.min(StoryManager.TOTAL_CAMPAIGN_CHAPTERS, highestUnlockedCh + 1);
+    const maxVisibleVol = StoryManager.getVolumeNumberForChapter(maxVisibleCh);
+
+    if (this.selectedJournalChapter > maxVisibleCh) {
+      this.selectedJournalChapter = highestUnlockedCh;
+    }
+    if (this.selectedJournalVolume > maxVisibleVol) {
+      this.selectedJournalVolume = StoryManager.getVolumeNumberForChapter(this.selectedJournalChapter);
+    }
+
+    // 1. Collected Keepsakes Shelf & Counter
+    const keepsakes = StoryManager.getCollectedKeepsakes(completedSet, highestUnlockedCh);
+    if (this.elJournalKeepsakesCount) {
+      this.elJournalKeepsakesCount.textContent = `${keepsakes.length} / ${StoryManager.TOTAL_CAMPAIGN_CHAPTERS}`;
+    }
+    if (keepsakes.length === 0) {
+      this.elJournalKeepsakes.innerHTML =
+        '<div class="keepsake-empty">Complete Chapter 1 (Level 10) to collect your first Keepsake!</div>';
+    } else {
+      this.elJournalKeepsakes.innerHTML = keepsakes
+        .map(
+          (k) => `
+            <span class="keepsake-chip" title="Ch. ${k.chapterNumber}: ${escapeHtml(k.keepsake.description)}">
+              <span>${escapeHtml(k.keepsake.icon)}</span>
+              <span>${escapeHtml(k.keepsake.name)}</span>
+            </span>
+          `
+        )
+        .join('');
+    }
+
+    // 2. Volume Pills (Vol. I .. X)
+    if (this.elJournalVolumePills) {
+      this.elJournalVolumePills.innerHTML = '';
+      for (let v = 1; v <= maxVisibleVol; v++) {
+        const range = StoryManager.getChapterRangeForVolume(v);
+        let doneInVol = 0;
+        for (let ch = range.start; ch <= range.end; ch++) {
+          if (StoryManager.getChapterProgress(ch, completedSet).isComplete) {
+            doneInVol++;
+          }
+        }
+        const isVolComplete = doneInVol === StoryManager.VOLUME_SIZE;
+        const isActiveVol = v === this.selectedJournalVolume;
+
+        const vPill = document.createElement('button');
+        vPill.type = 'button';
+        vPill.setAttribute('role', 'tab');
+        vPill.setAttribute('aria-selected', String(isActiveVol));
+        vPill.title = StoryManager.getVolumeTitle(v);
+        vPill.className = `volume-pill ${isActiveVol ? 'active' : ''} ${isVolComplete ? 'complete' : ''}`;
+        vPill.textContent = isVolComplete
+          ? `★ Vol. ${toRoman(v)}`
+          : `Vol. ${toRoman(v)} (${doneInVol}/${StoryManager.VOLUME_SIZE})`;
+
+        vPill.addEventListener('click', () => {
+          this.sound.playSelect();
+          this.selectedJournalVolume = v;
+          const vRange = StoryManager.getChapterRangeForVolume(v);
+          if (this.selectedJournalChapter < vRange.start || this.selectedJournalChapter > vRange.end) {
+            this.selectedJournalChapter = Math.min(vRange.start, maxVisibleCh);
+          }
+          this.renderJournal();
+        });
+        this.elJournalVolumePills.appendChild(vPill);
+      }
+    }
+
+    // 3. Chapter Pills (filtered to the active Volume: max 10 pills at once)
+    const activeVolRange = StoryManager.getChapterRangeForVolume(this.selectedJournalVolume);
+    const pillEnd = Math.min(activeVolRange.end, maxVisibleCh);
+    this.elJournalChapterPills.innerHTML = '';
+    for (let ch = activeVolRange.start; ch <= pillEnd; ch++) {
+      const progress = StoryManager.getChapterProgress(ch, completedSet);
+      const isLockedPreview = ch > highestUnlockedCh;
+      const isActive = ch === this.selectedJournalChapter;
+
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.setAttribute('role', 'tab');
+      pill.setAttribute('aria-selected', String(isActive));
+      pill.className = `chapter-pill ${isActive ? 'active' : ''} ${progress.isComplete ? 'complete' : ''} ${isLockedPreview ? 'locked' : ''}`;
+      pill.textContent = isLockedPreview
+        ? `🔒 Ch. ${ch}`
+        : progress.isComplete
+          ? `★ Ch. ${ch}`
+          : `Ch. ${ch} (${progress.completedCount}/${progress.totalSteps})`;
+
+      pill.addEventListener('click', () => {
+        this.sound.playSelect();
+        this.selectedJournalChapter = ch;
+        this.renderJournal();
+      });
+      this.elJournalChapterPills.appendChild(pill);
+    }
+
+    // 4. Active Chapter Showcase Card
+    const chapter = StoryManager.getChapter(this.selectedJournalChapter);
+    const progress = StoryManager.getChapterProgress(this.selectedJournalChapter, completedSet);
+    const { start } = StoryManager.getLevelRangeForChapter(this.selectedJournalChapter);
+
+    const keepsakeStatusHtml = progress.isComplete
+      ? `
+        <div class="showcase-keepsake-row earned">
+          <span style="font-size:1.3rem;">${escapeHtml(chapter.keepsake.icon)}</span>
+          <div>
+            <strong>${escapeHtml(chapter.keepsake.name)}</strong> — ${escapeHtml(chapter.keepsake.description)}
+          </div>
+        </div>
+      `
+      : `
+        <div class="showcase-keepsake-row">
+          <span style="font-size:1.2rem; opacity:0.65;">🔒</span>
+          <div>
+            <strong>Keepsake: ${escapeHtml(chapter.keepsake.name)}</strong> — Complete all ${progress.totalSteps} levels of Chapter ${chapter.chapterNumber} to claim.
+          </div>
+        </div>
+      `;
+
+    this.elJournalShowcase.innerHTML = `
+      ${this.buildPostcardHtml(chapter, progress.completedSteps, null, true)}
+      <div class="showcase-volume">${escapeHtml(chapter.volumeTitle)}</div>
+      <div class="showcase-location">${escapeHtml(chapter.location)} • Levels ${start}–${start + StoryManager.CHAPTER_SIZE - 1}</div>
+      <p class="showcase-summary">${escapeHtml(chapter.summary)}</p>
+      ${keepsakeStatusHtml}
+    `;
+
+    // 4. Entries List
+    const highestCompletedInCh = progress.completedSteps.size > 0
+      ? Math.max(...progress.completedSteps)
+      : 0;
+
+    this.elJournalEntries.innerHTML = chapter.entries
+      .map((item) => {
+        const levelNum = start + item.step - 1;
+        const unlocked = progress.completedSteps.has(item.step);
+        if (!unlocked) {
+          return `
+            <div class="journal-entry-card locked">
+              <span>🔒 Level ${levelNum}</span>
+              <span>Solve to reveal</span>
+            </div>
+          `;
+        }
+        const showTeaser = item.step === highestCompletedInCh;
+        return `
+          <div class="journal-entry-card">
+            <div class="journal-entry-head">
+              <span class="journal-entry-lvl">Level ${levelNum}</span>
+              <span class="journal-entry-elixir">🧪 ${escapeHtml(item.elixir)}</span>
+            </div>
+            <p class="journal-entry-body">${escapeHtml(item.entry)}</p>
+            ${showTeaser ? `<div class="journal-entry-teaser">✨ ${escapeHtml(item.nextTeaser)}</div>` : ''}
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  openSettings() {
+    if (!this.modalSettings) return;
+    if (this.elSettingAudio) {
+      this.elSettingAudio.checked = !this.sound.isMuted;
+    }
+    if (this.elSettingSyncBg) {
+      this.elSettingSyncBg.checked = Boolean(this.state.syncStoryBackground);
+    }
+    if (this.elResetConfirmBox) {
+      this.elResetConfirmBox.hidden = true;
+    }
+    if (this.elSettingsSummary) {
+      const completedSet = this.state.getCompletedLevelsSet();
+      const activeCh = StoryManager.getChapterNumberForLevel(this.state.currentLevel);
+      const highestCh = Math.max(
+        activeCh,
+        StoryManager.getChapterNumberForLevel(this.state.unlockedLevel)
+      );
+      const keepsakesCount = StoryManager.getCollectedKeepsakes(completedSet, highestCh).length;
+      this.elSettingsSummary.innerHTML = `
+        <div class="summary-tile">
+          <div class="summary-value">Level ${this.state.currentLevel}</div>
+          <div class="summary-label">Current Level</div>
+        </div>
+        <div class="summary-tile">
+          <div class="summary-value">Chapter ${activeCh}</div>
+          <div class="summary-label">Story Chapter</div>
+        </div>
+        <div class="summary-tile">
+          <div class="summary-value">⭐ ${this.state.totalStars}</div>
+          <div class="summary-label">Total Stars</div>
+        </div>
+        <div class="summary-tile">
+          <div class="summary-value">🗝️ ${keepsakesCount}</div>
+          <div class="summary-label">Keepsakes</div>
+        </div>
+      `;
+    }
+    this.openModal(this.modalSettings);
   }
 }

@@ -343,6 +343,16 @@ export class BackgroundManager {
     return theme;
   }
 
+  getThemeById(themeId) {
+    const idx = ENV_THEMES.findIndex((t) => t.id === themeId);
+    return idx >= 0 ? { index: idx, theme: ENV_THEMES[idx] } : { index: 0, theme: ENV_THEMES[0] };
+  }
+
+  applyThemeById(themeId, scene, lights, onTextureReady = null) {
+    const { index } = this.getThemeById(themeId);
+    return this.applyTheme(index, scene, lights, onTextureReady);
+  }
+
   nextTheme(scene, lights, onTextureReady = null) {
     const nextIdx = (this.currentThemeIndex + 1) % ENV_THEMES.length;
     return this.applyTheme(nextIdx, scene, lights, onTextureReady);
