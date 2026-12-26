@@ -410,10 +410,9 @@ export class SceneManager {
     this.pourAnimator = new PourAnimator(this.scene);
     this.pourAnimator.setReducedMotion(this.reducedMotion);
     this.backgroundManager.updateCoverAspect(this.scene, w, h);
-    const initialTheme = this.backgroundManager.applyTheme(0, this.scene, this.lights, (t, tex) => {
-      this.applyStudioEnvironment(t, tex?.userData?.sourceImage || null);
-    });
-    this.applyStudioEnvironment(initialTheme);
+    this._applyBackgroundTheme((onReady) =>
+      this.backgroundManager.applyTheme(0, this.scene, this.lights, onReady)
+    );
 
     window.addEventListener('resize', () => this.onWindowResize());
     document.addEventListener('visibilitychange', () => {
@@ -591,28 +590,34 @@ export class SceneManager {
     this.scene.add(this.ambientMotes);
   }
 
-  cycleBackground() {
-    const theme = this.backgroundManager.nextTheme(this.scene, this.lights, (t, tex) => {
+  _applyBackgroundTheme(applyFn) {
+    let appliedFromTexture = false;
+    const theme = applyFn((t, tex) => {
+      appliedFromTexture = true;
       this.applyStudioEnvironment(t, tex?.userData?.sourceImage || null);
     });
-    this.applyStudioEnvironment(theme);
+    if (!appliedFromTexture) {
+      this.applyStudioEnvironment(theme);
+    }
     return theme;
+  }
+
+  cycleBackground() {
+    return this._applyBackgroundTheme((onReady) =>
+      this.backgroundManager.nextTheme(this.scene, this.lights, onReady)
+    );
   }
 
   setBackgroundById(themeId) {
-    const theme = this.backgroundManager.applyThemeById(themeId, this.scene, this.lights, (t, tex) => {
-      this.applyStudioEnvironment(t, tex?.userData?.sourceImage || null);
-    });
-    this.applyStudioEnvironment(theme);
-    return theme;
+    return this._applyBackgroundTheme((onReady) =>
+      this.backgroundManager.applyThemeById(themeId, this.scene, this.lights, onReady)
+    );
   }
 
   setRandomBackground() {
-    const theme = this.backgroundManager.randomize(this.scene, this.lights, (t, tex) => {
-      this.applyStudioEnvironment(t, tex?.userData?.sourceImage || null);
-    });
-    this.applyStudioEnvironment(theme);
-    return theme;
+    return this._applyBackgroundTheme((onReady) =>
+      this.backgroundManager.randomize(this.scene, this.lights, onReady)
+    );
   }
 
   /**
@@ -651,7 +656,13 @@ export class SceneManager {
     }
     this.updateShelfTheme(t);
 
-    const cacheKey = sourceImage ? `${id}_photo_hdr` : `${id}_fallback`;
+    const photoCacheKey = `${id}_photo_hdr`;
+    if (!sourceImage && this.envCache.has(photoCacheKey)) {
+      this.scene.environment = this.envCache.get(photoCacheKey).texture;
+      return;
+    }
+
+    const cacheKey = sourceImage ? photoCacheKey : `${id}_fallback`;
     if (this.envCache.has(cacheKey)) {
       this.scene.environment = this.envCache.get(cacheKey).texture;
       return;
