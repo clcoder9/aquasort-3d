@@ -136,30 +136,30 @@ export class UIManager {
 
   attachEventListeners() {
     document.getElementById('btn-levels').addEventListener('click', () => {
-      this.sound.playSelect();
+      this.sound.playUIClick();
       this.openLevelSelect();
     });
 
     if (this.elBtnJournal) {
       this.elBtnJournal.addEventListener('click', () => {
-        this.sound.playSelect();
+        this.sound.playUIClick();
         this.openJournal();
       });
     }
 
     document.getElementById('btn-shop').addEventListener('click', () => {
-      this.sound.playSelect();
+      this.sound.playUIClick();
       this.openShop();
     });
 
     document.getElementById('btn-daily').addEventListener('click', () => {
-      this.sound.playSelect();
+      this.sound.playUIClick();
       this.openDailyModal();
     });
 
     if (this.elBtnSettings) {
       this.elBtnSettings.addEventListener('click', () => {
-        this.sound.playSelect();
+        this.sound.playUIClick();
         this.openSettings();
       });
     }
@@ -186,7 +186,7 @@ export class UIManager {
     if (this.elSettingSyncBg) {
       this.elSettingSyncBg.addEventListener('change', () => {
         const enabled = this.elSettingSyncBg.checked;
-        this.sound.playSelect();
+        this.sound.playUIClick();
         this.haptic.tap();
         if (this.callbacks.onSyncBackgroundToggle) {
           this.callbacks.onSyncBackgroundToggle(enabled);
@@ -202,21 +202,21 @@ export class UIManager {
 
     if (this.elBtnResetRequest && this.elResetConfirmBox) {
       this.elBtnResetRequest.addEventListener('click', () => {
-        this.sound.playSelect();
+        this.sound.playUIClick();
         this.elResetConfirmBox.hidden = false;
       });
     }
 
     if (this.elBtnResetCancel && this.elResetConfirmBox) {
       this.elBtnResetCancel.addEventListener('click', () => {
-        this.sound.playSelect();
+        this.sound.playUIClick();
         this.elResetConfirmBox.hidden = true;
       });
     }
 
     if (this.elBtnResetConfirm) {
       this.elBtnResetConfirm.addEventListener('click', () => {
-        this.sound.playSelect();
+        this.sound.playUIClick();
         this.haptic.tap();
         if (this.elResetConfirmBox) this.elResetConfirmBox.hidden = true;
         this.closeModal(this.modalSettings);
@@ -225,7 +225,7 @@ export class UIManager {
     }
 
     this.elBtnBg.addEventListener('click', () => {
-      this.sound.playSelect();
+      this.sound.playUIClick();
       this.haptic.tap();
       if (this.callbacks.onBgChange) this.callbacks.onBgChange();
     });
@@ -243,7 +243,7 @@ export class UIManager {
     });
 
     document.getElementById('btn-give-up').addEventListener('click', () => {
-      this.sound.playSelect();
+      this.sound.playUIClick();
       this.openGiveUpModal();
     });
 
@@ -564,7 +564,7 @@ export class UIManager {
     const btnRead = document.getElementById('btn-victory-read-journal');
     if (btnRead) {
       btnRead.addEventListener('click', () => {
-        this.sound.playSelect();
+        this.sound.playUIClick();
         this.closeModal(this.modalVictory);
         this.openJournal(chapter.chapterNumber);
       });
@@ -599,7 +599,7 @@ export class UIManager {
   }
 
   showVictory(starsEarned) {
-    this.sound.playVictory();
+    this.sound.playVictory(starsEarned);
     this.haptic.victory();
     this.setQuickFinishVisible(false);
     this.setDeadlockState(false);
@@ -674,7 +674,8 @@ export class UIManager {
   }
 
   showBlitzSummary(score, bestScore) {
-    this.sound.playVictory();
+    const blitzStars = score >= 5 ? 3 : score >= 2 ? 2 : 1;
+    this.sound.playVictory(blitzStars);
     this.haptic.victory();
     this.setQuickFinishVisible(false);
     this.setDeadlockState(false);
@@ -745,7 +746,7 @@ export class UIManager {
 
       if (!isLocked) {
         btn.addEventListener('click', () => {
-          this.sound.playSelect();
+          this.sound.playUIClick();
           this.closeModal(this.modalLevels);
           if (this.callbacks.onSelectLevel) this.callbacks.onSelectLevel(lvl);
         });
@@ -801,7 +802,7 @@ export class UIManager {
         card.addEventListener('click', () => {
           this.state.selectedSkin = skin.id;
           this.state.saveProgress();
-          this.sound.playSelect();
+          this.sound.playUIClick();
           this.renderShop();
           if (this.callbacks.onSkinChange) this.callbacks.onSkinChange(skin.id);
         });
@@ -852,7 +853,7 @@ export class UIManager {
         card.addEventListener('click', () => {
           this.state.selectedTheme = th.id;
           this.state.saveProgress();
-          this.sound.playSelect();
+          this.sound.playUIClick();
           this.renderShop();
           if (this.callbacks.onThemeChange) this.callbacks.onThemeChange(th.id);
         });
@@ -967,7 +968,7 @@ export class UIManager {
           : `Vol. ${toRoman(v)} (${doneInVol}/${StoryManager.VOLUME_SIZE})`;
 
         vPill.addEventListener('click', () => {
-          this.sound.playSelect();
+          this.sound.playUIClick();
           this.selectedJournalVolume = v;
           const vRange = StoryManager.getChapterRangeForVolume(v);
           if (this.selectedJournalChapter < vRange.start || this.selectedJournalChapter > vRange.end) {
@@ -1000,7 +1001,7 @@ export class UIManager {
           : `Ch. ${ch} (${progress.completedCount}/${progress.totalSteps})`;
 
       pill.addEventListener('click', () => {
-        this.sound.playSelect();
+        this.sound.playUIClick();
         this.selectedJournalChapter = ch;
         this.renderJournal();
       });

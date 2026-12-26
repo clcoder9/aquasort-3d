@@ -388,8 +388,10 @@ class AquaSortGame {
 
       if (hitIndex === null) {
         if (this.gameState.selectedBottleIndex !== null) {
+          const prevIdx = this.gameState.selectedBottleIndex;
           this.gameState.selectedBottleIndex = null;
           this.sceneManager.setSelectedBottle(null);
+          this.sound.playDeselect(this.getBottleAudioContext(prevIdx));
         }
         return;
       }
@@ -418,9 +420,14 @@ class AquaSortGame {
       const dist = Math.hypot(x - this.dragState.startX, y - this.dragState.startY);
       if (!this.dragState.isDragging && this.dragState.canStartDrag && dist > 14) {
         this.dragState.isDragging = true;
-        if (this.gameState.selectedBottleIndex !== null && this.gameState.selectedBottleIndex !== this.dragState.index) {
+        const wasAlreadySelected = this.gameState.selectedBottleIndex === this.dragState.index;
+        if (this.gameState.selectedBottleIndex !== null && !wasAlreadySelected) {
           this.gameState.selectedBottleIndex = null;
           this.sceneManager.setSelectedBottle(null);
+        }
+        if (!wasAlreadySelected) {
+          this.sound.playSelect(this.getBottleAudioContext(this.dragState.index));
+          this.haptic.tap();
         }
         this.sceneManager.startDragBottle(this.dragState.index);
       }
@@ -457,6 +464,8 @@ class AquaSortGame {
           this.gameState.selectedBottleIndex = null;
           if (targetIdx !== null && this.gameState.lockedBottles.has(targetIdx)) {
             this.handleLockedFeedback(targetIdx);
+          } else {
+            this.sound.playDeselect(this.getBottleAudioContext(state.index));
           }
         }
       } else {
@@ -499,7 +508,7 @@ class AquaSortGame {
       } else if (key === 'b') {
         this.cycleBackground();
       } else if (key === 'j') {
-        this.sound.playSelect();
+        this.sound.playUIClick();
         this.uiManager.openJournal();
       } else if (key === 'm') {
         const active = this.sound.toggleSound();
@@ -518,8 +527,29 @@ class AquaSortGame {
     });
   }
 
+  getBottleAudioContext(index) {
+    const cap = Math.max(1, this.gameState.bottleCapacity || 4);
+    const segments = this.gameState.bottles[index];
+    const fillRatio = segments ? segments.length / cap : 0.5;
+
+    let pan = 0;
+    const bottles = this.sceneManager && this.sceneManager.bottles;
+    if (bottles && bottles[index] && bottles[index].basePos) {
+      let maxAbsX = 0;
+      for (let i = 0; i < bottles.length; i++) {
+        const bp = bottles[i] && bottles[i].basePos;
+        if (bp) maxAbsX = Math.max(maxAbsX, Math.abs(bp.x));
+      }
+      if (maxAbsX > 0.01) {
+        pan = (bottles[index].basePos.x / maxAbsX) * 0.42;
+      }
+    }
+
+    return { fillRatio, pan };
+  }
+
   handleLockedFeedback(targetIdx) {
-    this.sound.playError();
+    this.sound.playError(this.getBottleAudioContext(targetIdx));
     this.haptic.error();
     this.sceneManager.shakeBottle(targetIdx);
     this.uiManager.showToast('🔒 Complete any 1 bottle to unlock this flask!', 2200);
@@ -531,19 +561,19 @@ class AquaSortGame {
     if (res.action === 'locked') {
       this.handleLockedFeedback(res.target);
     } else if (res.action === 'select') {
-      this.sound.playSelect();
+      this.sound.playSelect(this.getBottleAudioContext(res.index));
       this.haptic.tap();
       this.sceneManager.setSelectedBottle(res.index, this.gameState.getValidTargets(res.index));
     } else if (res.action === 'deselect') {
-      this.sound.playSelect();
+      this.sound.playDeselect(this.getBottleAudioContext(index));
       this.sceneManager.setSelectedBottle(null);
     } else if (res.action === 'switch_select') {
-      this.sound.playSelect();
+      this.sound.playSelect(this.getBottleAudioContext(res.to));
       this.haptic.tap();
       this.sceneManager.setSelectedBottle(res.to, this.gameState.getValidTargets(res.to));
     } else if (res.action === 'invalid') {
       this.sceneManager.setSelectedBottle(null);
-      this.sound.playError();
+      this.sound.playError(this.getBottleAudioContext(res.target));
       this.haptic.error();
       this.sceneManager.shakeBottle(res.target);
       if (res.reason === 'full') {
@@ -601,7 +631,13 @@ class AquaSortGame {
       fromSegmentsBefore: fromBefore,
       toSegmentsBefore: toBefore,
       onPourStart: (durationSec) => {
-        this.sound.startPourSound(durationSec);
+        const cap = Math.max(1, this.gameState.bottleCapacity || 4);
+        const receiverCtx = this.getBottleAudioContext(toIdx);
+        this.sound.startPourSound(durationSec, {
+          toFill: toBefore.length / cap,
+          toEndFill: Math.min(1, (toBefore.length + count) / cap),
+          pan: receiverCtx.pan
+        });
         this.haptic.pour();
       },
       onComplete: () => {
@@ -626,13 +662,13 @@ class AquaSortGame {
         this.sceneManager.updateBottleLiquid(toIdx, this.gameState.bottles[toIdx]);
 
         if (this.comboCount >= 2 && !result.isTargetComplete) {
-          this.sound.playComboChime(this.comboCount);
+          this.sound.playComboChime(this.comboCount, this.getBottleAudioContext(toIdx));
           this.uiManager.showCombo(this.comboCount);
         }
 
         if (result.mysteryRevealedIndex !== -1) {
           const revealedSeg = this.gameState.bottles[fromIdx][result.mysteryRevealedIndex];
-          this.sound.playReveal();
+          this.sound.playReveal(this.getBottleAudioContext(fromIdx));
           this.haptic.reveal();
           if (revealedSeg) {
             this.sceneManager.celebrateMysteryReveal(
@@ -645,14 +681,16 @@ class AquaSortGame {
         }
 
         if (result.isTargetComplete) {
-          this.sound.playCorkPop();
-          this.sound.playBottleComplete(this.comboCount);
+          const targetAudio = this.getBottleAudioContext(toIdx);
+          this.sound.playCorkPop(targetAudio);
+          // Anchor final winning bottle in base D major so it transitions seamlessly into playVictory()
+          this.sound.playBottleComplete(result.isLevelWon ? 0 : this.comboCount, targetAudio);
           this.sceneManager.celebrateBottleComplete(toIdx, color.hex);
           if (this.comboCount >= 2) this.uiManager.showCombo(this.comboCount);
         }
 
         if (result.unlockedBottles && result.unlockedBottles.length > 0) {
-          this.sound.playUnlock();
+          this.sound.playUnlock(this.getBottleAudioContext(result.unlockedBottles[0]));
           result.unlockedBottles.forEach((idx) => this.sceneManager.unlockBottleVisual(idx));
           this.uiManager.showToast('🔓 Sealed bottle unlocked!', 2400);
         }
@@ -732,7 +770,7 @@ class AquaSortGame {
 
     const added = this.gameState.addExtraBottle();
     if (added) {
-      this.sound.playSelect();
+      this.sound.playSelect({ fillRatio: 0, pan: 0.25 });
       this.haptic.tap();
       this.sceneManager.addExtraBottleVisual(this.gameState.bottles, this.gameState.selectedSkin, this.getBoardOptions());
       this.uiManager.updateHUD();
@@ -752,7 +790,7 @@ class AquaSortGame {
     );
     if (path && path.length > 0) {
       const nextMove = path[0];
-      this.sound.playSelect();
+      this.sound.playUIClick();
       this.haptic.tap();
       this.sceneManager.highlightHint(nextMove.from, nextMove.to);
     } else {
